@@ -1007,3 +1007,78 @@ Next candidate features:
 
 Open risks/blockers:
 - Reconnect identity/session recovery is intentionally deferred to F-016; current F-015 scope safely handles disconnect progression but does not yet rebind returning clients to prior seats.
+
+# Session 2026-02-20 03:10 CST
+Goal:
+- Implement F-016 reconnect flow with session token rebind, identity validation, and state resynchronization after disconnect.
+
+Current baseline check:
+- init.sh: pass (after sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 707b35b22e0f2a9b015fede477b398ed131e6daf
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - frontend/src/dev-preview.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Completed room-store reconnect primitives:
+  - room/player reconnect-token maps in room record,
+  - reconnect token issuance on create/join,
+  - `reconnectPlayer(reconnectToken, roomCode, displayName?)` with strict room/token/name validation and connection-state restore.
+- Added backend reconnect transport route `POST /api/rooms/reconnect` and propagated reconnect errors/status mapping.
+- Extended SSE roster event model with `reconnect` event publishing when reconnect changes connection state.
+- Added SSE actor-stream reference counting (`roomCode + actorPlayerId`) to prevent stale-tab close from falsely disconnecting a freshly reconnected tab.
+- Updated frontend room bootstrap:
+  - create/join redirects now include `reconnectToken`,
+  - `/room` now reconnects first (`/api/rooms/reconnect`) before opening SSE,
+  - canonical session fields are persisted with `history.replaceState`,
+  - reconnect event messaging and in-hand private-state sync check (`/api/rooms/hand-view`) added.
+- Added backend reconnect tests for:
+  - token/name validation failures,
+  - reconnect restore of disconnected seat,
+  - post-reconnect continued participation in subsequent hand actions.
+- Flipped only `F-016.passes` from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend test suites passed; backend includes reconnect validation + restore coverage
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: UI e2e tool fallback order attempted
+- key outputs: playwright-mcp unavailable in current runtime toolset; puppeteer-mcp unavailable in current runtime toolset; fallback to chrome-devtools-mcp executed
+- commands: chrome-devtools e2e at `http://127.0.0.1:5173` with backend `127.0.0.1:4174`
+- key outputs:
+  - host create-room URL includes `roomCode`, `playerId`, and `reconnectToken`
+  - join-room URL includes player `reconnectToken`
+  - host starts game (`roomStatus=in-hand`)
+  - closing player tab triggers host-side `Mia disconnected (auto-fold/sit-out applied)` with player count dropping to 1 and roster marked `[left]`
+  - reopening same player URL rebinds seat: reconnecting client shows `playerCount=2`; host receives `Mia reconnected.` and roster returns to connected
+  - reconnecting client session URL remains canonical with token present; direct `GET /api/rooms/hand-view` from that session returns `200`, `street=showdown`, `holeCardsLength=2`
+  - page reload of reconnecting tab keeps host view at `playerCount=2` without false-disconnect regression (stream race protection validated)
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-016
+- key outputs: OK: only F-016.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- frontend/src/dev-preview.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-024
+
+Open risks/blockers:
+- UI e2e relied on chrome-devtools fallback because playwright-mcp and puppeteer-mcp are unavailable in this runtime.

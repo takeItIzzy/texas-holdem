@@ -351,8 +351,10 @@ function createRoomPage(): string {
         payload && typeof payload.hostDisplayName === "string"
           ? payload.hostDisplayName
           : displayName;
+      const reconnectToken =
+        payload && typeof payload.reconnectToken === "string" ? payload.reconnectToken : "";
 
-      if (!roomCode || !hostPlayerId) {
+      if (!roomCode || !hostPlayerId || !reconnectToken) {
         throw new Error("Backend response missing room credentials.");
       }
 
@@ -360,6 +362,7 @@ function createRoomPage(): string {
         roomCode,
         playerId: hostPlayerId,
         displayName: hostDisplayName,
+        reconnectToken,
         role: "host"
       });
 
@@ -477,15 +480,20 @@ function joinRoomPage(): string {
         payload && typeof payload.joinedDisplayName === "string"
           ? payload.joinedDisplayName
           : displayName;
+      const responseRoomCode =
+        payload && typeof payload.roomCode === "string" ? payload.roomCode : roomCode;
+      const reconnectToken =
+        payload && typeof payload.reconnectToken === "string" ? payload.reconnectToken : "";
 
-      if (!joinedPlayerId) {
+      if (!joinedPlayerId || !reconnectToken) {
         throw new Error("Backend response missing player session id.");
       }
 
       const params = new URLSearchParams({
-        roomCode,
+        roomCode: responseRoomCode,
         playerId: joinedPlayerId,
         displayName: joinedDisplayName,
+        reconnectToken,
         role: "player"
       });
 
@@ -542,10 +550,11 @@ function roomPage(): string {
 (() => {
   const apiBaseUrl = ${JSON.stringify(apiBaseUrl)};
   const params = new URLSearchParams(window.location.search);
-  const roomCode = (params.get("roomCode") || "").trim();
-  const playerId = (params.get("playerId") || "").trim();
-  const displayName = (params.get("displayName") || "").trim();
-  const role = (params.get("role") || "player").trim();
+  let roomCode = (params.get("roomCode") || "").trim();
+  let reconnectToken = (params.get("reconnectToken") || "").trim();
+  let activePlayerId = (params.get("playerId") || "").trim();
+  let activeDisplayName = (params.get("displayName") || "").trim();
+  let activeRole = (params.get("role") || "player").trim() === "host" ? "host" : "player";
 
   const roomCodeValue = document.querySelector('[data-testid="room-code-value"]');
   const roleValue = document.querySelector('[data-testid="room-role-value"]');
@@ -589,6 +598,35 @@ function roomPage(): string {
       return;
     }
     statusValue.textContent = typeof status === "string" && status.length > 0 ? status : "waiting";
+  };
+
+  const setRoleLabel = () => {
+    if (roleValue) {
+      roleValue.textContent = activeRole === "host" ? "Host" : "Player";
+    }
+  };
+
+  const applyRoleControls = () => {
+    if (leaveButton instanceof HTMLButtonElement) {
+      leaveButton.hidden = activeRole === "host";
+    }
+    if (startButton instanceof HTMLButtonElement) {
+      startButton.hidden = activeRole !== "host";
+    }
+    if (dissolveButton instanceof HTMLButtonElement) {
+      dissolveButton.hidden = activeRole !== "host";
+    }
+  };
+
+  const writeSessionToUrl = () => {
+    const nextParams = new URLSearchParams({
+      roomCode,
+      playerId: activePlayerId,
+      displayName: activeDisplayName,
+      reconnectToken,
+      role: activeRole
+    });
+    window.history.replaceState({}, "", "/room?" + nextParams.toString());
   };
 
   const renderRoster = (players) => {
@@ -645,13 +683,42 @@ function roomPage(): string {
       if (payload.roomStatus !== "waiting" && startButton instanceof HTMLButtonElement) {
         startButton.disabled = true;
       }
-      if (payload.roomStatus !== "waiting" && leaveButton instanceof HTMLButtonElement && role !== "host") {
+      if (
+        payload.roomStatus !== "waiting" &&
+        leaveButton instanceof HTMLButtonElement &&
+        activeRole !== "host"
+      ) {
         leaveButton.disabled = true;
+      }
+      if (payload.roomStatus === "waiting" && !roomClosed) {
+        if (startButton instanceof HTMLButtonElement && activeRole === "host") {
+          startButton.disabled = false;
+        }
+        if (leaveButton instanceof HTMLButtonElement && activeRole !== "host") {
+          leaveButton.disabled = false;
+        }
       }
     }
 
     const players = payload && Array.isArray(payload.players) ? payload.players : [];
     renderRoster(players);
+
+    const selfEntry = players.find(
+      (entry) =>
+        entry &&
+        typeof entry === "object" &&
+        typeof entry.playerId === "string" &&
+        entry.playerId === activePlayerId
+    );
+    if (selfEntry && typeof selfEntry.isHost === "boolean") {
+      const nextRole = selfEntry.isHost ? "host" : "player";
+      if (nextRole !== activeRole) {
+        activeRole = nextRole;
+        setRoleLabel();
+        applyRoleControls();
+        writeSessionToUrl();
+      }
+    }
   };
 
   const handleRoomClosed = (payload) => {
@@ -666,46 +733,167 @@ function roomPage(): string {
     }
   };
 
+  const reconnectSession = async () => {
+    const requestBody = {
+      reconnectToken,
+      roomCode,
+      ...(activeDisplayName ? { displayName: activeDisplayName } : {})
+    };
+    const response = await fetch(apiBaseUrl + "/api/rooms/reconnect", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(requestBody)
+    });
+
+    let payload = {};
+    try {
+      payload = await response.json();
+    } catch {
+      payload = {};
+    }
+
+    if (!response.ok) {
+      const fallbackMessage = "Unable to reconnect this player session.";
+      const message =
+        payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
+      throw new Error(message);
+    }
+
+    const nextRoomCode = payload && typeof payload.roomCode === "string" ? payload.roomCode : roomCode;
+    const nextPlayerId =
+      payload && typeof payload.reconnectedPlayerId === "string" ? payload.reconnectedPlayerId : "";
+    const nextDisplayName =
+      payload && typeof payload.reconnectedDisplayName === "string"
+        ? payload.reconnectedDisplayName
+        : activeDisplayName;
+    const nextReconnectToken =
+      payload && typeof payload.reconnectToken === "string" ? payload.reconnectToken : reconnectToken;
+    const nextRole = payload && payload.role === "host" ? "host" : "player";
+
+    if (!nextRoomCode || !nextPlayerId || !nextReconnectToken) {
+      throw new Error("Reconnect response missing session fields.");
+    }
+
+    roomCode = nextRoomCode;
+    activePlayerId = nextPlayerId;
+    activeDisplayName = nextDisplayName;
+    reconnectToken = nextReconnectToken;
+    activeRole = nextRole;
+
+    if (roomCodeValue) {
+      roomCodeValue.textContent = roomCode;
+    }
+    if (playerValue) {
+      playerValue.textContent = activeDisplayName || "Unknown";
+    }
+    setRoleLabel();
+    applyRoleControls();
+    writeSessionToUrl();
+
+    applyRosterPayload(payload);
+    return payload;
+  };
+
+  const syncPrivateHandContext = async (payload) => {
+    if (!payload || payload.roomStatus !== "in-hand") {
+      return;
+    }
+
+    const response = await fetch(
+      apiBaseUrl +
+        "/api/rooms/hand-view?roomCode=" +
+        encodeURIComponent(roomCode) +
+        "&actorPlayerId=" +
+        encodeURIComponent(activePlayerId)
+    );
+    if (!response.ok) {
+      throw new Error("Unable to synchronize private hand state after reconnect.");
+    }
+  };
+
+  const openStream = () => {
+    if (stream) {
+      stream.close();
+      stream = null;
+    }
+
+    stream = new EventSource(
+      apiBaseUrl +
+        "/api/rooms/stream?roomCode=" +
+        encodeURIComponent(roomCode) +
+        "&actorPlayerId=" +
+        encodeURIComponent(activePlayerId)
+    );
+
+    stream.addEventListener("roster", (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+
+        applyRosterPayload(payload);
+
+        const changedName =
+          payload && typeof payload.changedDisplayName === "string" ? payload.changedDisplayName : "";
+        const eventType = payload && typeof payload.eventType === "string" ? payload.eventType : "sync";
+
+        if (eventType === "join" && changedName) {
+          setEventMessage(changedName + " joined the room.");
+        } else if (eventType === "leave" && changedName) {
+          setEventMessage(changedName + " left the room.");
+        } else if (eventType === "disconnect" && changedName) {
+          setEventMessage(changedName + " disconnected (auto-fold/sit-out applied).");
+        } else if (eventType === "reconnect" && changedName) {
+          setEventMessage(changedName + " reconnected.");
+        } else if (eventType === "start") {
+          setEventMessage("Game started by host.");
+        } else {
+          setEventMessage("Roster synchronized.");
+        }
+
+        clearError();
+      } catch {
+        showError("Received invalid roster payload from server.");
+      }
+    });
+
+    stream.addEventListener("room_closed", (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        handleRoomClosed(payload);
+      } catch {
+        showError("Received invalid room-close payload from server.");
+      }
+    });
+
+    stream.addEventListener("error", () => {
+      if (!roomClosed) {
+        showError("Realtime connection interrupted. Waiting for reconnection...");
+      }
+    });
+  };
+
   if (!/^\\d{6}$/.test(roomCode)) {
     showError("Room key is missing or invalid.");
+    setControlsDisabled(true);
     return;
   }
 
-  if (!playerId) {
-    showError("Player session is missing.");
+  if (!reconnectToken) {
+    showError("Reconnect token is missing.");
+    setControlsDisabled(true);
     return;
   }
 
   if (roomCodeValue) {
     roomCodeValue.textContent = roomCode;
   }
-  if (roleValue) {
-    roleValue.textContent = role === "host" ? "Host" : "Player";
-  }
   if (playerValue) {
-    playerValue.textContent = displayName || "Unknown";
+    playerValue.textContent = activeDisplayName || "Unknown";
   }
+  setRoleLabel();
+  applyRoleControls();
   setStatus("waiting");
-
-  if (role === "host" && leaveButton instanceof HTMLButtonElement) {
-    leaveButton.hidden = true;
-  }
-  if (role !== "host") {
-    if (startButton instanceof HTMLButtonElement) {
-      startButton.hidden = true;
-    }
-    if (dissolveButton instanceof HTMLButtonElement) {
-      dissolveButton.hidden = true;
-    }
-  }
-  if (role === "host") {
-    if (startButton instanceof HTMLButtonElement) {
-      startButton.hidden = false;
-    }
-    if (dissolveButton instanceof HTMLButtonElement) {
-      dissolveButton.hidden = false;
-    }
-  }
 
   if (leaveButton instanceof HTMLButtonElement) {
     leaveButton.addEventListener("click", async () => {
@@ -722,7 +910,7 @@ function roomPage(): string {
           headers: {
             "Content-Type": "application/json"
           },
-          body: JSON.stringify({ roomCode, playerId })
+          body: JSON.stringify({ roomCode, playerId: activePlayerId })
         });
 
         let payload = {};
@@ -741,12 +929,14 @@ function roomPage(): string {
 
         applyRosterPayload(payload);
         setEventMessage("You left the room.");
+        roomClosed = true;
 
         if (stream) {
           stream.close();
           stream = null;
         }
 
+        setControlsDisabled(true);
         leaveButton.textContent = "Left room";
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unexpected leave-room error.";
@@ -773,7 +963,7 @@ function roomPage(): string {
           headers: {
             "Content-Type": "application/json"
           },
-          body: JSON.stringify({ roomCode, actorPlayerId: playerId })
+          body: JSON.stringify({ roomCode, actorPlayerId: activePlayerId })
         });
 
         let payload = {};
@@ -820,7 +1010,7 @@ function roomPage(): string {
           headers: {
             "Content-Type": "application/json"
           },
-          body: JSON.stringify({ roomCode, actorPlayerId: playerId })
+          body: JSON.stringify({ roomCode, actorPlayerId: activePlayerId })
         });
 
         let payload = {};
@@ -852,58 +1042,34 @@ function roomPage(): string {
     });
   }
 
-  clearError();
+  const initialize = async () => {
+    clearError();
+    setEventMessage("Reconnecting session...");
+    setControlsDisabled(true);
 
-  stream = new EventSource(
-    apiBaseUrl +
-      "/api/rooms/stream?roomCode=" +
-      encodeURIComponent(roomCode) +
-      "&actorPlayerId=" +
-      encodeURIComponent(playerId)
-  );
-
-  stream.addEventListener("roster", (event) => {
     try {
-      const payload = JSON.parse(event.data);
+      const reconnectPayload = await reconnectSession();
+      await syncPrivateHandContext(reconnectPayload);
 
-      applyRosterPayload(payload);
-
-      const changedName =
-        payload && typeof payload.changedDisplayName === "string" ? payload.changedDisplayName : "";
-      const eventType = payload && typeof payload.eventType === "string" ? payload.eventType : "sync";
-
-      if (eventType === "join" && changedName) {
-        setEventMessage(changedName + " joined the room.");
-      } else if (eventType === "leave" && changedName) {
-        setEventMessage(changedName + " left the room.");
-      } else if (eventType === "disconnect" && changedName) {
-        setEventMessage(changedName + " disconnected (auto-fold/sit-out applied).");
-      } else if (eventType === "start") {
-        setEventMessage("Game started by host.");
+      if (reconnectPayload && reconnectPayload.changedConnectionState === true) {
+        setEventMessage("Reconnected to existing player seat.");
       } else {
-        setEventMessage("Roster synchronized.");
+        setEventMessage("Session synchronized.");
       }
 
-      clearError();
-    } catch {
-      showError("Received invalid roster payload from server.");
+      if (!roomClosed) {
+        setControlsDisabled(false);
+      }
+      openStream();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unexpected reconnect error.";
+      showError(message);
+      setEventMessage("Reconnect failed.");
+      setControlsDisabled(true);
     }
-  });
+  };
 
-  stream.addEventListener("room_closed", (event) => {
-    try {
-      const payload = JSON.parse(event.data);
-      handleRoomClosed(payload);
-    } catch {
-      showError("Received invalid room-close payload from server.");
-    }
-  });
-
-  stream.addEventListener("error", () => {
-    if (!roomClosed) {
-      showError("Realtime connection interrupted. Waiting for reconnection...");
-    }
-  });
+  initialize();
 })();
 </script>`;
 

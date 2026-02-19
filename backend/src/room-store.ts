@@ -11,6 +11,7 @@ import {
 const ROOM_CODE_MIN = 0;
 const ROOM_CODE_MAX_EXCLUSIVE = 1_000_000;
 const ROOM_CODE_ATTEMPT_LIMIT = 1_000;
+const RECONNECT_TOKEN_ATTEMPT_LIMIT = 64;
 const DISPLAY_NAME_MAX_LENGTH = 24;
 const MAX_PLAYERS_PER_ROOM = 9;
 const MIN_PLAYERS_TO_START = 2;
@@ -140,6 +141,15 @@ export type RoomDisconnectErrorCode =
   | "ROOM_NOT_FOUND"
   | "PLAYER_NOT_FOUND";
 
+export type RoomReconnectErrorCode =
+  | "ROOM_CODE_INVALID"
+  | "ROOM_NOT_FOUND"
+  | "RECONNECT_TOKEN_INVALID"
+  | "PLAYER_NOT_FOUND"
+  | "DISPLAY_NAME_REQUIRED"
+  | "DISPLAY_NAME_TOO_LONG"
+  | "DISPLAY_NAME_MISMATCH";
+
 export class RoomCreationError extends Error {
   readonly code: RoomCreationErrorCode;
 
@@ -207,6 +217,15 @@ export class RoomDisconnectError extends Error {
   readonly code: RoomDisconnectErrorCode;
 
   constructor(code: RoomDisconnectErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export class RoomReconnectError extends Error {
+  readonly code: RoomReconnectErrorCode;
+
+  constructor(code: RoomReconnectErrorCode, message: string) {
     super(message);
     this.code = code;
   }
@@ -330,12 +349,15 @@ export interface RoomRecord {
   state: RoomStateSnapshot;
   handRuntime: HandRuntime | null;
   dealerButtonSeatIndex: number | null;
+  reconnectTokenByPlayerId: Map<string, string>;
+  playerIdByReconnectToken: Map<string, string>;
 }
 
 export interface CreateRoomResult {
   roomCode: string;
   hostPlayerId: string;
   hostDisplayName: string;
+  reconnectToken: string;
   role: "host";
   playerCount: number;
 }
@@ -343,7 +365,16 @@ export interface CreateRoomResult {
 export interface JoinRoomResult extends RoomRosterSnapshot {
   joinedPlayerId: string;
   joinedDisplayName: string;
+  reconnectToken: string;
   role: "player";
+}
+
+export interface ReconnectRoomResult extends RoomRosterSnapshot {
+  reconnectedPlayerId: string;
+  reconnectedDisplayName: string;
+  reconnectToken: string;
+  role: "host" | "player";
+  changedConnectionState: boolean;
 }
 
 export interface LeaveRoomResult extends RoomRosterSnapshot {
@@ -393,11 +424,17 @@ interface RoomStoreOptions {
   nowMs?: () => number;
   nextHostPlayerId?: () => string;
   nextPlayerId?: () => string;
+  nextReconnectToken?: () => string;
 }
 
 export interface RoomStore {
   createRoom(hostDisplayName: string): CreateRoomResult;
   joinRoom(playerDisplayName: string, roomCode: string): JoinRoomResult;
+  reconnectPlayer(
+    reconnectToken: string,
+    roomCode: string,
+    playerDisplayName?: string
+  ): ReconnectRoomResult;
   leaveRoom(playerId: string, roomCode: string): LeaveRoomResult;
   disconnectPlayer(playerId: string, roomCode: string): DisconnectPlayerResult;
   setBlindConfig(
@@ -460,6 +497,10 @@ function defaultPlayerIdGenerator(): string {
   return `player-${randomUUID().slice(0, 8)}`;
 }
 
+function defaultReconnectTokenGenerator(): string {
+  return randomUUID().replaceAll("-", "");
+}
+
 function normalizeDisplayName(rawDisplayName: string): string {
   const displayName = rawDisplayName.trim();
 
@@ -488,6 +529,17 @@ function normalizeDisplayNameForJoin(rawDisplayName: string): string {
   }
 }
 
+function normalizeDisplayNameForReconnect(rawDisplayName: string): string {
+  try {
+    return normalizeDisplayName(rawDisplayName);
+  } catch (error) {
+    if (error instanceof RoomCreationError) {
+      throw new RoomReconnectError(error.code, error.message);
+    }
+    throw error;
+  }
+}
+
 function normalizeRoomCodeForJoin(rawRoomCode: string): string {
   const roomCode = rawRoomCode.trim();
   if (!/^\d{6}$/.test(roomCode)) {
@@ -510,6 +562,22 @@ function normalizeRoomCodeForDisconnect(rawRoomCode: string): string {
     throw new RoomDisconnectError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
   }
   return roomCode;
+}
+
+function normalizeRoomCodeForReconnect(rawRoomCode: string): string {
+  const roomCode = rawRoomCode.trim();
+  if (!/^\d{6}$/.test(roomCode)) {
+    throw new RoomReconnectError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
+  }
+  return roomCode;
+}
+
+function normalizeReconnectToken(rawReconnectToken: string): string {
+  const reconnectToken = rawReconnectToken.trim();
+  if (reconnectToken.length === 0) {
+    throw new RoomReconnectError("RECONNECT_TOKEN_INVALID", "Reconnect token is required.");
+  }
+  return reconnectToken;
 }
 
 function normalizeRoomCodeForHostAction(rawRoomCode: string): string {
@@ -663,6 +731,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
   const nextRoomCode = options.nextRoomCode ?? defaultRoomCodeGenerator;
   const nextHostPlayerId = options.nextHostPlayerId ?? defaultHostIdGenerator;
   const nextPlayerId = options.nextPlayerId ?? defaultPlayerIdGenerator;
+  const nextReconnectToken = options.nextReconnectToken ?? defaultReconnectTokenGenerator;
   const nowMs = options.nowMs ?? (() => Date.now());
 
   const roomsByCode = new Map<string, RoomRecord>();
@@ -769,6 +838,20 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     );
   }
 
+  function issueReconnectToken(room: RoomRecord): string {
+    for (let attempts = 0; attempts < RECONNECT_TOKEN_ATTEMPT_LIMIT; attempts += 1) {
+      const candidate = nextReconnectToken().trim();
+      if (candidate.length > 0 && !room.playerIdByReconnectToken.has(candidate)) {
+        return candidate;
+      }
+    }
+
+    throw new RoomCreationError(
+      "ROOM_CODE_EXHAUSTED",
+      "Unable to allocate reconnect token for room participant."
+    );
+  }
+
   function createRoom(hostDisplayName: string): CreateRoomResult {
     const normalizedDisplayName = normalizeDisplayName(hostDisplayName);
     const roomCode = allocateRoomCode();
@@ -788,8 +871,13 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       status: "waiting",
       state,
       handRuntime: null,
-      dealerButtonSeatIndex: null
+      dealerButtonSeatIndex: null,
+      reconnectTokenByPlayerId: new Map<string, string>(),
+      playerIdByReconnectToken: new Map<string, string>()
     };
+    const reconnectToken = issueReconnectToken(record);
+    record.reconnectTokenByPlayerId.set(hostPlayerId, reconnectToken);
+    record.playerIdByReconnectToken.set(reconnectToken, hostPlayerId);
 
     roomsByCode.set(roomCode, record);
 
@@ -797,6 +885,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       roomCode,
       hostPlayerId,
       hostDisplayName: normalizedDisplayName,
+      reconnectToken,
       role: "host",
       playerCount: 1
     };
@@ -821,9 +910,17 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     }
 
     let joinedPlayerId = "";
+    let reconnectToken = "";
     const reusableSeat = room.state.players.find((player) => !player.isConnected);
 
     if (reusableSeat) {
+      const previousPlayerId = reusableSeat.playerId;
+      const previousReconnectToken = room.reconnectTokenByPlayerId.get(previousPlayerId);
+      if (previousReconnectToken) {
+        room.playerIdByReconnectToken.delete(previousReconnectToken);
+      }
+      room.reconnectTokenByPlayerId.delete(previousPlayerId);
+
       joinedPlayerId = nextPlayerId();
       reusableSeat.playerId = joinedPlayerId;
       reusableSeat.displayName = normalizedDisplayName;
@@ -831,6 +928,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       reusableSeat.hasFolded = false;
       reusableSeat.isAllIn = false;
       reusableSeat.isConnected = true;
+      reconnectToken = issueReconnectToken(room);
     } else {
       joinedPlayerId = nextPlayerId();
       room.state.players.push({
@@ -842,14 +940,69 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         isAllIn: false,
         isConnected: true
       });
+      reconnectToken = issueReconnectToken(room);
     }
+    room.reconnectTokenByPlayerId.set(joinedPlayerId, reconnectToken);
+    room.playerIdByReconnectToken.set(reconnectToken, joinedPlayerId);
 
     const roster = buildRosterSnapshot(room);
     return {
       ...roster,
       joinedPlayerId,
       joinedDisplayName: normalizedDisplayName,
+      reconnectToken,
       role: "player"
+    };
+  }
+
+  function reconnectPlayer(
+    reconnectToken: string,
+    roomCode: string,
+    playerDisplayName?: string
+  ): ReconnectRoomResult {
+    const normalizedRoomCode = normalizeRoomCodeForReconnect(roomCode);
+    const normalizedReconnectToken = normalizeReconnectToken(reconnectToken);
+    const room = roomsByCode.get(normalizedRoomCode);
+
+    if (!room) {
+      throw new RoomReconnectError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    const playerId = room.playerIdByReconnectToken.get(normalizedReconnectToken);
+    if (!playerId) {
+      throw new RoomReconnectError("RECONNECT_TOKEN_INVALID", "Reconnect token is invalid for this room.");
+    }
+
+    const player = room.state.players.find((entry) => entry.playerId === playerId);
+    if (!player) {
+      room.playerIdByReconnectToken.delete(normalizedReconnectToken);
+      throw new RoomReconnectError("PLAYER_NOT_FOUND", "Reconnect player session no longer exists.");
+    }
+
+    if (typeof playerDisplayName === "string") {
+      const normalizedDisplayName = normalizeDisplayNameForReconnect(playerDisplayName);
+      if (normalizedDisplayName !== player.displayName) {
+        throw new RoomReconnectError(
+          "DISPLAY_NAME_MISMATCH",
+          "Reconnect display name does not match the original session."
+        );
+      }
+    }
+
+    const changedConnectionState = !player.isConnected;
+    if (changedConnectionState) {
+      player.isConnected = true;
+    }
+    ensureConnectedHost(room);
+
+    const roster = buildRosterSnapshot(room);
+    return {
+      ...roster,
+      reconnectedPlayerId: player.playerId,
+      reconnectedDisplayName: player.displayName,
+      reconnectToken: normalizedReconnectToken,
+      role: player.playerId === room.hostPlayerId ? "host" : "player",
+      changedConnectionState
     };
   }
 
@@ -2099,6 +2252,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
   return {
     createRoom,
     joinRoom,
+    reconnectPlayer,
     leaveRoom,
     disconnectPlayer,
     setBlindConfig,

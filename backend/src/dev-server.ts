@@ -11,6 +11,7 @@ import {
   RoomHostControlError,
   RoomJoinError,
   RoomLeaveError,
+  RoomReconnectError,
   createRoomStore
 } from "./room-store.ts";
 
@@ -20,6 +21,30 @@ const roomStore = createRoomStore();
 const MAX_JSON_BODY_BYTES = 16 * 1024;
 
 const streamSubscribersByRoomCode = new Map<string, Set<ServerResponse>>();
+const streamCountByRoomActorKey = new Map<string, number>();
+
+function buildRoomActorKey(roomCode: string, actorPlayerId: string): string {
+  return `${roomCode}:${actorPlayerId}`;
+}
+
+function incrementStreamCountForActor(roomCode: string, actorPlayerId: string): string {
+  const key = buildRoomActorKey(roomCode, actorPlayerId);
+  const previous = streamCountByRoomActorKey.get(key) ?? 0;
+  streamCountByRoomActorKey.set(key, previous + 1);
+  return key;
+}
+
+function decrementStreamCountForActor(key: string): number {
+  const previous = streamCountByRoomActorKey.get(key) ?? 0;
+  if (previous <= 1) {
+    streamCountByRoomActorKey.delete(key);
+    return 0;
+  }
+
+  const next = previous - 1;
+  streamCountByRoomActorKey.set(key, next);
+  return next;
+}
 
 function setApiCorsHeaders(res: ServerResponse): void {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -48,7 +73,16 @@ function sendSseEvent(res: ServerResponse, eventName: string, payload: Record<st
 
 function publishRosterEvent(params: {
   roomCode: string;
-  eventType: "sync" | "join" | "leave" | "disconnect" | "start" | "phase" | "action" | "showdown";
+  eventType:
+    | "sync"
+    | "join"
+    | "leave"
+    | "disconnect"
+    | "reconnect"
+    | "start"
+    | "phase"
+    | "action"
+    | "showdown";
   changedPlayerId?: string;
   changedDisplayName?: string;
 }): void {
@@ -129,6 +163,7 @@ function mapRoomErrorToStatus(
     | RoomDisconnectError
     | RoomJoinError
     | RoomLeaveError
+    | RoomReconnectError
     | RoomHostControlError
     | RoomHandStateError
 ): number {
@@ -160,6 +195,8 @@ function mapRoomErrorToStatus(
     INVALID_BET_AMOUNT: 400,
     INVALID_RAISE_AMOUNT: 400,
     INSUFFICIENT_CHIPS: 409,
+    RECONNECT_TOKEN_INVALID: 400,
+    DISPLAY_NAME_MISMATCH: 409,
     ROOM_CODE_EXHAUSTED: 503
   };
 
@@ -252,6 +289,9 @@ const server = createServer(async (req, res) => {
         const subscribers = streamSubscribersByRoomCode.get(roster.roomCode) ?? new Set<ServerResponse>();
         subscribers.add(res);
         streamSubscribersByRoomCode.set(roster.roomCode, subscribers);
+        const actorStreamKey = actorPlayerId
+          ? incrementStreamCountForActor(roster.roomCode, actorPlayerId)
+          : null;
 
         const heartbeat = setInterval(() => {
           if (!res.writableEnded) {
@@ -263,6 +303,9 @@ const server = createServer(async (req, res) => {
           clearInterval(heartbeat);
           removeSubscriber(roster.roomCode, res);
           if (!actorPlayerId) {
+            return;
+          }
+          if (actorStreamKey && decrementStreamCountForActor(actorStreamKey) > 0) {
             return;
           }
 
@@ -324,6 +367,7 @@ const server = createServer(async (req, res) => {
       [
         "/api/rooms",
         "/api/rooms/join",
+        "/api/rooms/reconnect",
         "/api/rooms/leave",
         "/api/rooms/disconnect",
         "/api/rooms/blinds",
@@ -377,6 +421,41 @@ const server = createServer(async (req, res) => {
             changedPlayerId: result.joinedPlayerId,
             changedDisplayName: result.joinedDisplayName
           });
+          return;
+        }
+
+        if (url.pathname === "/api/rooms/reconnect") {
+          const { reconnectToken, roomCode, displayName } = body as {
+            reconnectToken?: unknown;
+            roomCode?: unknown;
+            displayName?: unknown;
+          };
+
+          if (typeof reconnectToken !== "string") {
+            sendJson(res, 400, { error: "reconnectToken must be a string." }, true);
+            return;
+          }
+
+          if (typeof roomCode !== "string") {
+            sendJson(res, 400, { error: "roomCode must be a string." }, true);
+            return;
+          }
+
+          if (displayName !== undefined && typeof displayName !== "string") {
+            sendJson(res, 400, { error: "displayName must be a string when provided." }, true);
+            return;
+          }
+
+          const result = roomStore.reconnectPlayer(reconnectToken, roomCode, displayName);
+          sendJson(res, 200, result, true);
+          if (result.changedConnectionState) {
+            publishRosterEvent({
+              roomCode: result.roomCode,
+              eventType: "reconnect",
+              changedPlayerId: result.reconnectedPlayerId,
+              changedDisplayName: result.reconnectedDisplayName
+            });
+          }
           return;
         }
 
@@ -633,6 +712,7 @@ const server = createServer(async (req, res) => {
           error instanceof RoomDisconnectError ||
           error instanceof RoomJoinError ||
           error instanceof RoomLeaveError ||
+          error instanceof RoomReconnectError ||
           error instanceof RoomHostControlError ||
           error instanceof RoomHandStateError
         ) {

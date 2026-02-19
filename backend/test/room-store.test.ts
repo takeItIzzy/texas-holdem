@@ -10,6 +10,7 @@ import {
   RoomHostControlError,
   RoomJoinError,
   RoomLeaveError,
+  RoomReconnectError,
   createRoomStore
 } from "../src/room-store.ts";
 
@@ -600,6 +601,95 @@ test("disconnect validates room code and known player", () => {
     assert.equal(error.code, "PLAYER_NOT_FOUND");
     return true;
   });
+});
+
+test("reconnect validates token and display-name match", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700022",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1",
+    nextReconnectToken: (() => {
+      const tokens = ["host-token", "player-token"];
+      let index = 0;
+      return () => tokens[index++] ?? `token-${index}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+
+  assert.equal(created.reconnectToken, "host-token");
+  assert.equal(joined.reconnectToken, "player-token");
+
+  assert.throws(() => roomStore.reconnectPlayer("wrong-token", created.roomCode), (error: unknown) => {
+    assert.ok(error instanceof RoomReconnectError);
+    assert.equal(error.code, "RECONNECT_TOKEN_INVALID");
+    return true;
+  });
+
+  assert.throws(
+    () => roomStore.reconnectPlayer(joined.reconnectToken, created.roomCode, "Wrong Name"),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomReconnectError);
+      assert.equal(error.code, "DISPLAY_NAME_MISMATCH");
+      return true;
+    }
+  );
+});
+
+test("reconnect restores disconnected seat and allows player to continue in next hand", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700023",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1",
+    nextReconnectToken: (() => {
+      const tokens = ["host-token", "player-token"];
+      let index = 0;
+      return () => tokens[index++] ?? `token-${index}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+
+  const disconnected = roomStore.disconnectPlayer(joined.joinedPlayerId, created.roomCode);
+  assert.equal(disconnected.changedConnectionState, true);
+  assert.equal(disconnected.autoFoldApplied, true);
+  const disconnectedPlayer = disconnected.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.equal(disconnectedPlayer?.isConnected, false);
+
+  assert.throws(() => roomStore.getPlayerHandView(joined.joinedPlayerId, created.roomCode), (error: unknown) => {
+    assert.ok(error instanceof RoomHandStateError);
+    assert.equal(error.code, "ACTOR_NOT_FOUND");
+    return true;
+  });
+
+  const reconnected = roomStore.reconnectPlayer(joined.reconnectToken, created.roomCode, "P1");
+  assert.equal(reconnected.reconnectedPlayerId, joined.joinedPlayerId);
+  assert.equal(reconnected.reconnectedDisplayName, "P1");
+  assert.equal(reconnected.changedConnectionState, true);
+  assert.equal(reconnected.role, "player");
+  const reconnectedPlayer = reconnected.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.equal(reconnectedPlayer?.isConnected, true);
+
+  const recoveredHandView = roomStore.getPlayerHandView(joined.joinedPlayerId, created.roomCode);
+  assert.equal(recoveredHandView.holeCards.length, 2);
+
+  const roomForRestart = roomStore.getRoom(created.roomCode);
+  assert.ok(roomForRestart);
+  roomForRestart!.state.street = "complete";
+
+  const nextHand = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(nextHand.handNumber, 2);
+  if (nextHand.actingPlayerId === joined.joinedPlayerId) {
+    const p1Call = roomStore.performAction(joined.joinedPlayerId, created.roomCode, { type: "call" });
+    assert.equal(p1Call.actedByPlayerId, joined.joinedPlayerId);
+  } else {
+    roomStore.performAction(created.hostPlayerId, created.roomCode, { type: "call" });
+    const p1Check = roomStore.performAction(joined.joinedPlayerId, created.roomCode, { type: "check" });
+    assert.equal(p1Check.actedByPlayerId, joined.joinedPlayerId);
+  }
 });
 
 test("start game is host-only and requires between 2 and 9 connected players", () => {
