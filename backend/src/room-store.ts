@@ -1,4 +1,5 @@
 import { randomInt, randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 
 import {
   type BlindConfig,
@@ -23,46 +24,31 @@ const CARD_SUITS = ["c", "d", "h", "s"] as const;
 const STANDARD_DECK = CARD_SUITS.flatMap((suit) =>
   CARD_RANKS.map((rank) => `${rank}${suit}`)
 );
+const STANDARD_DECK_SET = new Set<string>(STANDARD_DECK);
 
 type HandStreet = (typeof HAND_STREET_SEQUENCE)[number];
 type CardCode = (typeof STANDARD_DECK)[number];
 type CardSuit = (typeof CARD_SUITS)[number];
 
-interface ParsedCard {
-  code: CardCode;
-  rank: number;
-  suit: CardSuit;
+interface PokerSolverSolvedHand {
+  name: string;
+  descr: string;
+  cards: Array<string | { toString(): string }>;
 }
+
+interface PokerSolverHandApi {
+  solve(cards: string[]): PokerSolverSolvedHand;
+  winners(hands: PokerSolverSolvedHand[]): PokerSolverSolvedHand[];
+}
+
+const require = createRequire(import.meta.url);
+const { Hand: PokerSolverHand } = require("pokersolver") as { Hand: PokerSolverHandApi };
 
 interface EvaluatedHand {
-  category: number;
-  tiebreak: number[];
   label: string;
   bestFiveCards: CardCode[];
+  solvedHand: PokerSolverSolvedHand;
 }
-
-const RANK_VALUE_BY_CODE: Record<string, number> = {
-  "2": 2,
-  "3": 3,
-  "4": 4,
-  "5": 5,
-  "6": 6,
-  "7": 7,
-  "8": 8,
-  "9": 9,
-  T: 10,
-  J: 11,
-  Q: 12,
-  K: 13,
-  A: 14
-};
-
-const SUIT_ORDER: Record<CardSuit, number> = {
-  c: 0,
-  d: 1,
-  h: 2,
-  s: 3
-};
 
 export type RoomStatus = "waiting" | "in-hand" | "dissolved";
 
@@ -600,188 +586,28 @@ function getExpectedNextActions(street: Street, roomStatus: RoomStatus): HandExp
   }
 }
 
-function parseCardCode(card: CardCode): ParsedCard {
-  const rankCode = card[0];
-  const suitCode = card[1] as CardSuit;
-  const rank = RANK_VALUE_BY_CODE[rankCode];
+function normalizeSolverCardCode(rawCard: string): CardCode {
+  const normalized = rawCard.trim();
+  const parsed = /^(10|[2-9TJQKA])([cdhs])$/i.exec(normalized);
 
-  if (!rank || !CARD_SUITS.includes(suitCode)) {
-    throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", `Invalid card code ${card}.`);
+  if (!parsed) {
+    throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", `Invalid solver card ${rawCard}.`);
   }
 
-  return {
-    code: card,
-    rank,
-    suit: suitCode
-  };
+  const rank = parsed[1]!.toUpperCase();
+  const suit = parsed[2]!.toLowerCase() as CardSuit;
+  const rankCode = rank === "10" ? "T" : rank;
+  const cardCode = `${rankCode}${suit}`;
+
+  if (!STANDARD_DECK_SET.has(cardCode)) {
+    throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", `Invalid solver card ${rawCard}.`);
+  }
+
+  return cardCode as CardCode;
 }
 
-function sortCardsForDisplay(cards: ParsedCard[]): CardCode[] {
-  return cards
-    .slice()
-    .sort((left, right) => {
-      if (left.rank !== right.rank) {
-        return right.rank - left.rank;
-      }
-      return SUIT_ORDER[right.suit] - SUIT_ORDER[left.suit];
-    })
-    .map((card) => card.code);
-}
-
-function detectStraightHigh(uniqueRanksDesc: number[]): number | null {
-  const rankSet = new Set(uniqueRanksDesc);
-  for (let high = 14; high >= 5; high -= 1) {
-    if (
-      rankSet.has(high) &&
-      rankSet.has(high - 1) &&
-      rankSet.has(high - 2) &&
-      rankSet.has(high - 3) &&
-      rankSet.has(high - 4)
-    ) {
-      return high;
-    }
-  }
-
-  if (rankSet.has(14) && rankSet.has(5) && rankSet.has(4) && rankSet.has(3) && rankSet.has(2)) {
-    return 5;
-  }
-
-  return null;
-}
-
-function compareNumberVectors(left: number[], right: number[]): number {
-  const maxLength = Math.max(left.length, right.length);
-  for (let index = 0; index < maxLength; index += 1) {
-    const leftValue = left[index] ?? 0;
-    const rightValue = right[index] ?? 0;
-    if (leftValue !== rightValue) {
-      return leftValue > rightValue ? 1 : -1;
-    }
-  }
-  return 0;
-}
-
-function compareEvaluatedHands(left: EvaluatedHand, right: EvaluatedHand): number {
-  if (left.category !== right.category) {
-    return left.category > right.category ? 1 : -1;
-  }
-
-  return compareNumberVectors(left.tiebreak, right.tiebreak);
-}
-
-function evaluateFiveCardHand(cards: ParsedCard[]): Omit<EvaluatedHand, "bestFiveCards"> {
-  const sortedCards = cards.slice().sort((left, right) => {
-    if (left.rank !== right.rank) {
-      return right.rank - left.rank;
-    }
-    return SUIT_ORDER[right.suit] - SUIT_ORDER[left.suit];
-  });
-
-  const rankCounts = new Map<number, number>();
-  for (const card of sortedCards) {
-    rankCounts.set(card.rank, (rankCounts.get(card.rank) ?? 0) + 1);
-  }
-
-  const countsByRank = [...rankCounts.entries()].sort((left, right) => {
-    if (left[1] !== right[1]) {
-      return right[1] - left[1];
-    }
-    return right[0] - left[0];
-  });
-  const uniqueRanksDesc = [...new Set(sortedCards.map((card) => card.rank))];
-  const isFlush = sortedCards.every((card) => card.suit === sortedCards[0]?.suit);
-  const straightHigh = detectStraightHigh(uniqueRanksDesc);
-
-  if (isFlush && straightHigh !== null) {
-    return {
-      category: 8,
-      tiebreak: [straightHigh],
-      label: "Straight Flush"
-    };
-  }
-
-  if ((countsByRank[0]?.[1] ?? 0) === 4) {
-    const quadRank = countsByRank[0]![0];
-    const kicker = countsByRank.find((entry) => entry[1] === 1)?.[0] ?? 0;
-    return {
-      category: 7,
-      tiebreak: [quadRank, kicker],
-      label: "Four of a Kind"
-    };
-  }
-
-  const tripleRanks = countsByRank.filter((entry) => entry[1] === 3).map((entry) => entry[0]);
-  const pairRanks = countsByRank.filter((entry) => entry[1] === 2).map((entry) => entry[0]);
-  if (tripleRanks.length > 0 && (pairRanks.length > 0 || tripleRanks.length > 1)) {
-    const topTriple = tripleRanks[0] ?? 0;
-    const topPair = pairRanks[0] ?? tripleRanks[1] ?? 0;
-    return {
-      category: 6,
-      tiebreak: [topTriple, topPair],
-      label: "Full House"
-    };
-  }
-
-  if (isFlush) {
-    return {
-      category: 5,
-      tiebreak: sortedCards.map((card) => card.rank),
-      label: "Flush"
-    };
-  }
-
-  if (straightHigh !== null) {
-    return {
-      category: 4,
-      tiebreak: [straightHigh],
-      label: "Straight"
-    };
-  }
-
-  if (tripleRanks.length > 0) {
-    const topTriple = tripleRanks[0] ?? 0;
-    const kickers = countsByRank
-      .filter((entry) => entry[1] === 1)
-      .map((entry) => entry[0])
-      .sort((left, right) => right - left)
-      .slice(0, 2);
-    return {
-      category: 3,
-      tiebreak: [topTriple, ...kickers],
-      label: "Three of a Kind"
-    };
-  }
-
-  if (pairRanks.length >= 2) {
-    const highPair = pairRanks[0] ?? 0;
-    const lowPair = pairRanks[1] ?? 0;
-    const kicker = countsByRank.find((entry) => entry[1] === 1)?.[0] ?? 0;
-    return {
-      category: 2,
-      tiebreak: [highPair, lowPair, kicker],
-      label: "Two Pair"
-    };
-  }
-
-  if (pairRanks.length === 1) {
-    const pairRank = pairRanks[0] ?? 0;
-    const kickers = countsByRank
-      .filter((entry) => entry[1] === 1)
-      .map((entry) => entry[0])
-      .sort((left, right) => right - left)
-      .slice(0, 3);
-    return {
-      category: 1,
-      tiebreak: [pairRank, ...kickers],
-      label: "One Pair"
-    };
-  }
-
-  return {
-    category: 0,
-    tiebreak: sortedCards.map((card) => card.rank),
-    label: "High Card"
-  };
+function normalizeSolverCards(cards: Array<string | { toString(): string }>): CardCode[] {
+  return cards.map((card) => normalizeSolverCardCode(typeof card === "string" ? card : card.toString()));
 }
 
 function evaluateBestHandFromCards(cards: CardCode[]): EvaluatedHand {
@@ -789,50 +615,17 @@ function evaluateBestHandFromCards(cards: CardCode[]): EvaluatedHand {
     throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", "Need at least five cards to evaluate showdown.");
   }
 
-  const parsedCards = cards.map((card) => parseCardCode(card));
-  let best: EvaluatedHand | null = null;
-  let bestKey = "";
-
-  for (let first = 0; first < parsedCards.length - 4; first += 1) {
-    for (let second = first + 1; second < parsedCards.length - 3; second += 1) {
-      for (let third = second + 1; third < parsedCards.length - 2; third += 1) {
-        for (let fourth = third + 1; fourth < parsedCards.length - 1; fourth += 1) {
-          for (let fifth = fourth + 1; fifth < parsedCards.length; fifth += 1) {
-            const handCards = [
-              parsedCards[first]!,
-              parsedCards[second]!,
-              parsedCards[third]!,
-              parsedCards[fourth]!,
-              parsedCards[fifth]!
-            ];
-            const evaluated = evaluateFiveCardHand(handCards);
-            const current: EvaluatedHand = {
-              ...evaluated,
-              bestFiveCards: sortCardsForDisplay(handCards)
-            };
-            const comboKey = current.bestFiveCards.slice().sort().join(",");
-
-            if (!best || compareEvaluatedHands(current, best) > 0) {
-              best = current;
-              bestKey = comboKey;
-              continue;
-            }
-
-            if (best && compareEvaluatedHands(current, best) === 0 && comboKey < bestKey) {
-              best = current;
-              bestKey = comboKey;
-            }
-          }
-        }
-      }
-    }
+  try {
+    const solvedHand = PokerSolverHand.solve(cards);
+    return {
+      label: solvedHand.name,
+      bestFiveCards: normalizeSolverCards(solvedHand.cards),
+      solvedHand
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unable to evaluate hand.";
+    throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", message);
   }
-
-  if (!best) {
-    throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", "Unable to evaluate any five-card hand.");
-  }
-
-  return best;
 }
 
 export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
@@ -1416,16 +1209,32 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         continue;
       }
 
-      let winningEvaluation = eligibleEvaluations[0]!;
-      for (const contender of eligibleEvaluations.slice(1)) {
-        if (compareEvaluatedHands(contender.evaluated, winningEvaluation.evaluated) > 0) {
-          winningEvaluation = contender;
-        }
+      let winningHands: PokerSolverSolvedHand[];
+      try {
+        winningHands = PokerSolverHand.winners(
+          eligibleEvaluations.map((contender) => contender.evaluated.solvedHand)
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unable to compare showdown hands.";
+        throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", message);
       }
-
+      const winningHandSet = new Set(winningHands);
       const winnerPlayerIds = eligibleEvaluations
-        .filter((contender) => compareEvaluatedHands(contender.evaluated, winningEvaluation.evaluated) === 0)
+        .filter((contender) => winningHandSet.has(contender.evaluated.solvedHand))
         .map((contender) => contender.playerId);
+
+      if (winnerPlayerIds.length === 0) {
+        potResults.push({
+          potIndex: pot.potIndex,
+          kind: pot.kind,
+          amount: pot.amount,
+          eligiblePlayerIds,
+          winnerPlayerIds: [],
+          winnerHandLabel: null,
+          payoutByPlayerId: {}
+        });
+        continue;
+      }
 
       const payoutByPlayerId: Record<string, number> = {};
       const equalShare = Math.floor(pot.amount / winnerPlayerIds.length);
@@ -1444,7 +1253,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         amount: pot.amount,
         eligiblePlayerIds,
         winnerPlayerIds,
-        winnerHandLabel: winningEvaluation.evaluated.label,
+        winnerHandLabel: winningHands[0]?.name ?? null,
         payoutByPlayerId
       });
     }

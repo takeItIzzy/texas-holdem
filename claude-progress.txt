@@ -826,3 +826,52 @@ Next candidate features:
 
 Open risks/blockers:
 - Runtime environment could not install `pokersolver` package; F-013 uses an in-repo deterministic evaluator that covers required ranking categories and tie-break behavior. If dependency installation becomes available later, evaluator can be swapped to `pokersolver` while preserving current API/summary contracts.
+
+# Session 2026-02-20 02:05 CST
+Goal:
+- Update F-013 showdown evaluation implementation to use pokersolver and ignore node_modules in git.
+
+Current baseline check:
+- init.sh: pass (after sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: a284f72445bf18869457af2dec5a830532f18830
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/package.json
+  - package-lock.json
+  - .gitignore
+  - claude-progress.txt
+
+Work completed:
+- Replaced the in-repo showdown hand evaluator/comparator with `pokersolver` in `backend/src/room-store.ts`.
+- Switched best-hand evaluation to `Hand.solve([...holeCards, ...communityCards])` while keeping existing response contract (`bestHandLabel`, `bestFiveCards`, per-pot winner labels).
+- Switched pot winner resolution to `Hand.winners(...)` while preserving deterministic chip remainder split by seat order for tied pots.
+- Added solver-card normalization guardrails so `pokersolver` output like `10h` is normalized back to internal `CardCode` (`Th`) format.
+- Added root `.gitignore` with `node_modules/` so local installs are not tracked.
+- Kept feature scope immutable: `feature_list.json` unchanged (F-013 already marked passing from prior session).
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend test suites all passed; backend showdown ranking + tie-split tests remained green with pokersolver-backed implementation
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`stub server listening on http://0.0.0.0:4173`, `baseline smoke passed`)
+
+Files changed:
+- backend/src/room-store.ts
+- backend/package.json
+- package-lock.json
+- .gitignore
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-014
+
+Open risks/blockers:
+- None for this replacement; showdown contract and deterministic tie remainder behavior are preserved.

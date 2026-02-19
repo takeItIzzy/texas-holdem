@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "pokersolver": "^2.1.4",
     "socket.io": "^4.8.1"
   },
   "scripts": {
