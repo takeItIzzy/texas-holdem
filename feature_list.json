@@ -1,0 +1,633 @@
+[
+  {
+    "id": "F-001",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-005",
+      "R-009",
+      "R-013"
+    ],
+    "description": "Bootstrap the monorepo foundation for React frontend and Node Socket.IO backend with shared game contract types.",
+    "steps": [
+      "Create npm workspaces for frontend, backend, and shared packages.",
+      "Define shared event and game-state type contracts consumed by both frontend and backend.",
+      "Provide root scripts for local dev, tests, and build orchestration."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "shell-script",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": []
+  },
+  {
+    "id": "F-002",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-007",
+      "R-008"
+    ],
+    "description": "Deliver a mobile-first lobby shell with route structure for create-room and join-room flows.",
+    "steps": [
+      "Render mobile-optimized lobby layout and typography for narrow viewports.",
+      "Provide CTA paths for host create room and player join room.",
+      "Keep layout usable in both portrait and landscape phone sizes."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-001"
+    ]
+  },
+  {
+    "id": "F-003",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-003",
+      "R-008",
+      "R-010"
+    ],
+    "description": "Allow host to create a room and receive a unique six-digit numeric room key.",
+    "steps": [
+      "Host submits display name and create-room action.",
+      "Backend allocates room state and generates a six-digit key that does not collide with active rooms.",
+      "Host receives room code and room-owner privileges in UI."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-001",
+      "F-002"
+    ]
+  },
+  {
+    "id": "F-004",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-004",
+      "R-008"
+    ],
+    "description": "Allow players to join by six-digit key with strict validation and user-facing error recovery.",
+    "steps": [
+      "Reject malformed keys that are not exactly six numeric digits.",
+      "Reject unknown or closed room keys with clear error text.",
+      "Admit valid players and transition them to the room waiting area."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-003"
+    ]
+  },
+  {
+    "id": "F-005",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-002",
+      "R-008"
+    ],
+    "description": "Synchronize live room roster, seating order, and join/leave events across all connected clients.",
+    "steps": [
+      "Broadcast player join/leave updates to all room participants in near real-time.",
+      "Keep stable seat ordering and per-player status fields in shared state.",
+      "Ensure host and non-host clients render the same roster snapshot after updates."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-004"
+    ]
+  },
+  {
+    "id": "F-006",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-008",
+      "R-010"
+    ],
+    "description": "Enforce host-only controls for starting a game and dissolving a room.",
+    "steps": [
+      "Allow game start only by room host and only when player count is between 2 and 9.",
+      "Reject start-game actions from non-host clients with explicit error response.",
+      "Allow host to dissolve room and disconnect remaining clients gracefully."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-005"
+    ]
+  },
+  {
+    "id": "F-007",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-001",
+      "R-008"
+    ],
+    "description": "Implement server-side hand state machine for preflop, flop, turn, river, showdown, and hand-complete states.",
+    "steps": [
+      "Create deterministic legal state transitions between all hand phases.",
+      "Block invalid transitions triggered by duplicate or out-of-order client events.",
+      "Expose current phase and expected next actions to all clients."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "node-test",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-006"
+    ]
+  },
+  {
+    "id": "F-008",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-001",
+      "R-008"
+    ],
+    "description": "Generate and shuffle a standard 52-card deck, then deal private and community cards to the correct recipients.",
+    "steps": [
+      "Create one unique 52-card deck each hand.",
+      "Deal two private cards to each active player and reveal flop/turn/river in sequence.",
+      "Never leak private cards to unauthorized clients before showdown."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "node-test",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-007"
+    ]
+  },
+  {
+    "id": "F-009",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-001",
+      "R-012"
+    ],
+    "description": "Apply dealer-button rotation and enforce small/big blind posting with pre-game configurable blind values.",
+    "steps": [
+      "Rotate dealer position by one seat each completed hand among active players.",
+      "Post blind deductions from correct players based on dealer position.",
+      "Lock configured blind values for the duration of an active hand."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "node-test",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-007"
+    ]
+  },
+  {
+    "id": "F-010",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-001",
+      "R-008"
+    ],
+    "description": "Validate legal player actions (fold/check/call/bet/raise/all-in) with correct turn ownership and minimum raise logic.",
+    "steps": [
+      "Accept only actions from the active-turn player.",
+      "Allow check only when player contribution matches current highest bet.",
+      "Enforce minimum raise and stack constraints for bet/raise/all-in actions."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "node-test",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-009"
+    ]
+  },
+  {
+    "id": "F-011",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-001",
+      "R-008"
+    ],
+    "description": "Close betting rounds correctly and advance streets only when action is settled.",
+    "steps": [
+      "Track per-round contributions and pending actors.",
+      "Advance to next street when all active players have matched or are all-in/folded.",
+      "Short-circuit directly to showdown when no further actions are possible."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "node-test",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-010"
+    ]
+  },
+  {
+    "id": "F-012",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-001"
+    ],
+    "description": "Compute main pot and side pots correctly for uneven all-in amounts.",
+    "steps": [
+      "Partition contributions into one main pot and ordered side pots.",
+      "Track eligibility of each player per pot.",
+      "Preserve pot accounting consistency through showdown settlement."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "node-test",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-011"
+    ]
+  },
+  {
+    "id": "F-013",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-001",
+      "R-008",
+      "R-013"
+    ],
+    "description": "Run showdown hand ranking with pokersolver and distribute each pot including ties.",
+    "steps": [
+      "Evaluate best five-card hand per eligible player.",
+      "Rank players for each pot and split tied outcomes using deterministic chip rules.",
+      "Publish showdown details to all clients with winning hand labels."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "node-test",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-012"
+    ]
+  },
+  {
+    "id": "F-014",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-001",
+      "R-008"
+    ],
+    "description": "Apply chip settlement, remove busted players from active seats, and allow clean transition into next hand.",
+    "steps": [
+      "Update each player stack based on pot results.",
+      "Mark players with zero chips as busted and ineligible for further hands.",
+      "Reset per-hand fields while preserving table-level metadata for next hand."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-013"
+    ]
+  },
+  {
+    "id": "F-015",
+    "priority": "P1",
+    "category": "reliability",
+    "source_requirements": [
+      "R-002"
+    ],
+    "description": "Handle disconnects during active hands without corrupting game flow.",
+    "steps": [
+      "Detect dropped player connection while retaining player identity.",
+      "Apply safe behavior for disconnected players (auto-fold or sit-out) based on hand phase.",
+      "Continue hand progression for remaining players without server crash or deadlock."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-011"
+    ]
+  },
+  {
+    "id": "F-016",
+    "priority": "P1",
+    "category": "reliability",
+    "source_requirements": [
+      "R-002",
+      "R-011"
+    ],
+    "description": "Support reconnect by same player name/session token and restore authoritative server state.",
+    "steps": [
+      "Issue reconnect token or equivalent identity marker at first join.",
+      "Rebind returning client to existing player seat when identity matches.",
+      "Resync private and public state so reconnecting player sees current hand context."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-015"
+    ]
+  },
+  {
+    "id": "F-017",
+    "priority": "P1",
+    "category": "reliability",
+    "source_requirements": [
+      "R-002"
+    ],
+    "description": "Make server event processing idempotent for duplicate/out-of-order client messages.",
+    "steps": [
+      "Tag client actions with sequence markers.",
+      "Ignore replayed or stale actions that have already been applied.",
+      "Keep server authority and broadcast canonical state after rejecting invalid events."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "node-test",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-010"
+    ]
+  },
+  {
+    "id": "F-018",
+    "priority": "P1",
+    "category": "functional",
+    "source_requirements": [
+      "R-005",
+      "R-009"
+    ],
+    "description": "Manage room lifecycle in memory with cleanup for dissolved, empty, or idle rooms.",
+    "steps": [
+      "Track room timestamps and active connection count.",
+      "Delete room state immediately on host dissolve and after idle timeout for abandoned rooms.",
+      "Prevent stale room keys from being reused while room state still exists."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "node-test",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-003"
+    ]
+  },
+  {
+    "id": "F-019",
+    "priority": "P1",
+    "category": "non-functional",
+    "source_requirements": [
+      "R-006",
+      "R-007"
+    ],
+    "description": "Ensure backend bind and UI behavior support LAN remote access from mobile devices.",
+    "steps": [
+      "Bind backend listener to 0.0.0.0 by default in local mode.",
+      "Expose resolved host LAN IP in UI or startup logs for easy sharing.",
+      "Verify mobile client on another device can load lobby and join room."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-002",
+      "F-003"
+    ]
+  },
+  {
+    "id": "F-020",
+    "priority": "P1",
+    "category": "non-functional",
+    "source_requirements": [
+      "R-005",
+      "R-006"
+    ],
+    "description": "Provide deterministic local-start scripts and operator instructions for temporary party usage.",
+    "steps": [
+      "Document install, run, and stop commands for host machine.",
+      "Document how guests join over LAN and which ports must remain open.",
+      "Document that app is local-only and intentionally not deployment-oriented."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "shell-script",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-001",
+      "F-019"
+    ]
+  },
+  {
+    "id": "F-021",
+    "priority": "P1",
+    "category": "functional",
+    "source_requirements": [
+      "R-007",
+      "R-008"
+    ],
+    "description": "Implement mobile-first in-hand table UI with action bar, chip stacks, and readable card presentation.",
+    "steps": [
+      "Render cards, community board, pot, and stacks without horizontal scrolling on common phone widths.",
+      "Provide one-handed action controls for fold/check/call/bet/raise/all-in.",
+      "Keep action state synchronized with server turn ownership and betting constraints."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-010",
+      "F-011",
+      "F-014"
+    ]
+  },
+  {
+    "id": "F-022",
+    "priority": "P1",
+    "category": "security",
+    "source_requirements": [
+      "R-003",
+      "R-004"
+    ],
+    "description": "Apply input validation and lightweight abuse controls for room-key and player-name entry points.",
+    "steps": [
+      "Enforce player-name constraints (length and allowed characters).",
+      "Rate-limit repeated invalid join attempts per client session.",
+      "Return stable error codes so UI can recover without exposing internal state."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "node-test",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-004"
+    ]
+  },
+  {
+    "id": "F-023",
+    "priority": "P1",
+    "category": "functional",
+    "source_requirements": [
+      "R-010",
+      "R-012"
+    ],
+    "description": "Allow host to configure blind values before game start and lock those values once hand begins.",
+    "steps": [
+      "Expose host-only blind configuration controls in room setup.",
+      "Validate configured blind values are positive and coherent (small blind <= big blind).",
+      "Reject configuration changes after first hand starts unless game is reset."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-006",
+      "F-009"
+    ]
+  },
+  {
+    "id": "F-024",
+    "priority": "P0",
+    "category": "functional",
+    "source_requirements": [
+      "R-008",
+      "R-014"
+    ],
+    "description": "Automate an end-to-end MVP run with at least three players through one complete hand and next-hand readiness.",
+    "steps": [
+      "Host creates room, shares key, and two additional players join successfully.",
+      "Game advances through all streets with legal actions and reaches showdown.",
+      "Chip settlement completes and table returns to next-hand-ready state."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-014",
+      "F-016",
+      "F-021",
+      "F-023"
+    ]
+  },
+  {
+    "id": "F-025",
+    "priority": "P1",
+    "category": "reliability",
+    "source_requirements": [
+      "R-001",
+      "R-014"
+    ],
+    "description": "Cover high-risk rules edge cases with automated regression scenarios.",
+    "steps": [
+      "Verify side-pot distribution with multiple all-in stack sizes.",
+      "Verify split-pot tie behavior and chip remainder handling.",
+      "Verify forced fold/disconnect paths do not break showdown settlement."
+    ],
+    "verification": {
+      "type": "e2e-automation",
+      "tool": "playwright-mcp",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-024"
+    ]
+  },
+  {
+    "id": "F-026",
+    "priority": "P2",
+    "category": "non-functional",
+    "source_requirements": [
+      "R-005"
+    ],
+    "description": "Provide local-session observability with actionable logs and user-visible error surfaces.",
+    "steps": [
+      "Log room lifecycle events and critical game transitions with correlation metadata.",
+      "Capture and surface transport/game errors to host UI without exposing internals.",
+      "Document where runtime logs appear during local operation."
+    ],
+    "verification": {
+      "type": "integration-automation",
+      "tool": "shell-script",
+      "status": "not-run"
+    },
+    "passes": false,
+    "dependencies": [
+      "F-001",
+      "F-020"
+    ]
+  }
+]

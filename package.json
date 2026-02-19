@@ -1,0 +1,11 @@
+{
+  "name": "texas-holdem",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:stub": "node scripts/stub_dev_server.mjs",
+    "smoke:baseline": "bash scripts/smoke_baseline.sh",
+    "init:check": "bash init.sh"
+  }
+}

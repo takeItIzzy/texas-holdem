@@ -1,0 +1,200 @@
+{
+  "project_name": "Texas Holdem Party Local Web App",
+  "goal": "Deliver a mobile-first Texas Holdem web app that runs locally for party use, supports remote player access over the host network, and implements full game rules end-to-end.",
+  "requirements": [
+    {
+      "id": "R-001",
+      "text": "Implement complete Texas Holdem game rules including all betting streets and showdown outcomes."
+    },
+    {
+      "id": "R-002",
+      "text": "Support multiplayer online play with synchronized real-time state across connected players."
+    },
+    {
+      "id": "R-003",
+      "text": "Host can create a room and receive a six-digit numeric room key."
+    },
+    {
+      "id": "R-004",
+      "text": "Other players can join a room by entering the six-digit room key."
+    },
+    {
+      "id": "R-005",
+      "text": "App is local-build/local-run only; no production deployment is required."
+    },
+    {
+      "id": "R-006",
+      "text": "Other players can access the hosted app remotely over network during a party session."
+    },
+    {
+      "id": "R-007",
+      "text": "UI is mobile-first and optimized for phone usage."
+    },
+    {
+      "id": "R-008",
+      "text": "MVP flow: host creates room, 2-9 players join, hand runs through preflop/flop/turn/river/showdown, chips settle, next hand can start."
+    },
+    {
+      "id": "R-009",
+      "text": "Preferred stack is React + TypeScript + Vite frontend and Node.js + Socket.IO backend with in-memory rooms."
+    },
+    {
+      "id": "R-010",
+      "text": "Host has authority to start game and dissolve room."
+    },
+    {
+      "id": "R-011",
+      "text": "Disconnected players can reconnect with same name and recover session state."
+    },
+    {
+      "id": "R-012",
+      "text": "Blinds are fixed within a hand and configurable before game start."
+    },
+    {
+      "id": "R-013",
+      "text": "Using open source dependencies including socket.io and pokersolver is allowed."
+    },
+    {
+      "id": "R-014",
+      "text": "UI end-to-end verification tool fallback order is playwright-mcp, puppeteer-mcp, then chrome-devtools-mcp."
+    }
+  ],
+  "framework_profile": {
+    "frontend": {
+      "framework": "React + TypeScript + Vite",
+      "package_manager": "npm",
+      "dev_command": "npm run dev --workspace frontend",
+      "test_command": "npm run test --workspace frontend",
+      "build_command": "npm run build --workspace frontend"
+    },
+    "backend": {
+      "framework": "Node.js + Socket.IO + TypeScript",
+      "dev_command": "npm run dev --workspace backend",
+      "test_command": "npm run test --workspace backend"
+    },
+    "runtime": {
+      "node_version": "25.x",
+      "transport": "Socket.IO over WebSocket",
+      "state_storage": "In-memory rooms and game state"
+    }
+  },
+  "verification_profile": {
+    "e2e_tool": "playwright-mcp",
+    "baseline_smoke_command": "bash scripts/smoke_baseline.sh",
+    "feature_verification_expectation": "Each selected feature must include automated user-perspective end-to-end evidence. UI verification must follow fallback order and stop blocked if all UI tools fail.",
+    "evidence_format": "Append commands, tool choice/fallback trail, and key outputs to claude-progress.txt for every session.",
+    "ui_e2e_tool_order": [
+      "playwright-mcp",
+      "puppeteer-mcp",
+      "chrome-devtools-mcp"
+    ],
+    "tool_constraint_notes": "No UI automation tools are explicitly disallowed by user for this environment."
+  },
+  "constraints": [
+    "Local execution only; do not assume cloud services.",
+    "Do not weaken tests or acceptance steps to force passing status.",
+    "Only one feature pass flip is allowed per coding session.",
+    "Preserve feature_list.json immutability contract across sessions.",
+    "Remote access must work through host LAN reachable address when running locally."
+  ],
+  "definition_of_done": [
+    "Feature behavior matches acceptance steps from feature_list.json.",
+    "Automated end-to-end verification evidence is captured in claude-progress.txt.",
+    "init.sh baseline still passes after feature changes.",
+    "Critical path regressions are checked and recorded.",
+    "No existing tests or acceptance steps were weakened.",
+    "feature_list.json validator passes with selected feature-id.",
+    "Changes are committed with clean and reviewable history.",
+    "Selected feature scope is clean at session end.",
+    "Next candidate feature is identified for handoff."
+  ],
+  "critical_paths": [
+    "Create room -> generate six-digit key -> join with key -> host start game",
+    "Deal cards -> enforce betting rules across streets -> showdown -> settle chips",
+    "Player disconnect/reconnect without corrupting hand state",
+    "Host local startup and remote LAN access for mobile clients"
+  ],
+  "external_dependencies": [
+    "socket.io",
+    "pokersolver"
+  ],
+  "requirement_to_feature_map": {
+    "R-001": [
+      "F-007",
+      "F-008",
+      "F-009",
+      "F-010",
+      "F-011",
+      "F-012",
+      "F-013",
+      "F-014",
+      "F-025"
+    ],
+    "R-002": [
+      "F-005",
+      "F-015",
+      "F-016",
+      "F-017"
+    ],
+    "R-003": [
+      "F-003",
+      "F-022"
+    ],
+    "R-004": [
+      "F-004",
+      "F-022"
+    ],
+    "R-005": [
+      "F-001",
+      "F-018",
+      "F-020"
+    ],
+    "R-006": [
+      "F-019",
+      "F-020"
+    ],
+    "R-007": [
+      "F-002",
+      "F-019",
+      "F-021"
+    ],
+    "R-008": [
+      "F-002",
+      "F-003",
+      "F-004",
+      "F-005",
+      "F-006",
+      "F-007",
+      "F-008",
+      "F-010",
+      "F-011",
+      "F-013",
+      "F-014",
+      "F-024"
+    ],
+    "R-009": [
+      "F-001",
+      "F-018"
+    ],
+    "R-010": [
+      "F-006",
+      "F-023"
+    ],
+    "R-011": [
+      "F-016"
+    ],
+    "R-012": [
+      "F-009",
+      "F-023"
+    ],
+    "R-013": [
+      "F-001",
+      "F-013"
+    ],
+    "R-014": [
+      "F-024",
+      "F-025"
+    ]
+  },
+  "open_questions": []
+}
