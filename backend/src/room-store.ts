@@ -6,16 +6,33 @@ const ROOM_CODE_MIN = 0;
 const ROOM_CODE_MAX_EXCLUSIVE = 1_000_000;
 const ROOM_CODE_ATTEMPT_LIMIT = 1_000;
 const DISPLAY_NAME_MAX_LENGTH = 24;
+const MAX_PLAYERS_PER_ROOM = 9;
 
 export type RoomCreationErrorCode =
   | "DISPLAY_NAME_REQUIRED"
   | "DISPLAY_NAME_TOO_LONG"
   | "ROOM_CODE_EXHAUSTED";
 
+export type RoomJoinErrorCode =
+  | "DISPLAY_NAME_REQUIRED"
+  | "DISPLAY_NAME_TOO_LONG"
+  | "ROOM_CODE_INVALID"
+  | "ROOM_NOT_FOUND"
+  | "ROOM_FULL";
+
 export class RoomCreationError extends Error {
   readonly code: RoomCreationErrorCode;
 
   constructor(code: RoomCreationErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export class RoomJoinError extends Error {
+  readonly code: RoomJoinErrorCode;
+
+  constructor(code: RoomJoinErrorCode, message: string) {
     super(message);
     this.code = code;
   }
@@ -37,14 +54,31 @@ export interface CreateRoomResult {
   playerCount: number;
 }
 
+export interface JoinRoomResult {
+  roomCode: string;
+  joinedPlayerId: string;
+  joinedDisplayName: string;
+  role: "player";
+  roomStatus: "waiting";
+  playerCount: number;
+  players: Array<{
+    playerId: string;
+    displayName: string;
+    seatIndex: number;
+    isHost: boolean;
+  }>;
+}
+
 interface RoomStoreOptions {
   nextRoomCode?: () => string;
   nowMs?: () => number;
   nextHostPlayerId?: () => string;
+  nextPlayerId?: () => string;
 }
 
 export interface RoomStore {
   createRoom(hostDisplayName: string): CreateRoomResult;
+  joinRoom(playerDisplayName: string, roomCode: string): JoinRoomResult;
   hasRoom(roomCode: string): boolean;
   getRoom(roomCode: string): RoomRecord | undefined;
   getRoomCount(): number;
@@ -56,6 +90,10 @@ function defaultRoomCodeGenerator(): string {
 
 function defaultHostIdGenerator(): string {
   return `host-${randomUUID().slice(0, 8)}`;
+}
+
+function defaultPlayerIdGenerator(): string {
+  return `player-${randomUUID().slice(0, 8)}`;
 }
 
 function normalizeDisplayName(rawDisplayName: string): string {
@@ -75,9 +113,29 @@ function normalizeDisplayName(rawDisplayName: string): string {
   return displayName;
 }
 
+function normalizeDisplayNameForJoin(rawDisplayName: string): string {
+  try {
+    return normalizeDisplayName(rawDisplayName);
+  } catch (error) {
+    if (error instanceof RoomCreationError) {
+      throw new RoomJoinError(error.code, error.message);
+    }
+    throw error;
+  }
+}
+
+function normalizeRoomCode(rawRoomCode: string): string {
+  const roomCode = rawRoomCode.trim();
+  if (!/^\d{6}$/.test(roomCode)) {
+    throw new RoomJoinError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
+  }
+  return roomCode;
+}
+
 export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
   const nextRoomCode = options.nextRoomCode ?? defaultRoomCodeGenerator;
   const nextHostPlayerId = options.nextHostPlayerId ?? defaultHostIdGenerator;
+  const nextPlayerId = options.nextPlayerId ?? defaultPlayerIdGenerator;
   const nowMs = options.nowMs ?? (() => Date.now());
 
   const roomsByCode = new Map<string, RoomRecord>();
@@ -126,8 +184,51 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     };
   }
 
+  function joinRoom(playerDisplayName: string, roomCode: string): JoinRoomResult {
+    const normalizedDisplayName = normalizeDisplayNameForJoin(playerDisplayName);
+    const normalizedRoomCode = normalizeRoomCode(roomCode);
+
+    const room = roomsByCode.get(normalizedRoomCode);
+    if (!room) {
+      throw new RoomJoinError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    if (room.state.players.length >= MAX_PLAYERS_PER_ROOM) {
+      throw new RoomJoinError("ROOM_FULL", "Room is full (max 9 players).");
+    }
+
+    const seatIndex = room.state.players.length;
+    const joinedPlayerId = nextPlayerId();
+
+    room.state.players.push({
+      playerId: joinedPlayerId,
+      displayName: normalizedDisplayName,
+      seatIndex,
+      chips: room.state.players[0]?.chips ?? 1000,
+      hasFolded: false,
+      isAllIn: false,
+      isConnected: true
+    });
+
+    return {
+      roomCode: normalizedRoomCode,
+      joinedPlayerId,
+      joinedDisplayName: normalizedDisplayName,
+      role: "player",
+      roomStatus: "waiting",
+      playerCount: room.state.players.length,
+      players: room.state.players.map((player) => ({
+        playerId: player.playerId,
+        displayName: player.displayName,
+        seatIndex: player.seatIndex,
+        isHost: player.playerId === room.hostPlayerId
+      }))
+    };
+  }
+
   return {
     createRoom,
+    joinRoom,
     hasRoom(roomCode: string): boolean {
       return roomsByCode.has(roomCode);
     },

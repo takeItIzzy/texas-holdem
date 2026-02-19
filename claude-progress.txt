@@ -229,3 +229,63 @@ Next candidate features:
 
 Open risks/blockers:
 - UI e2e again relied on chrome-devtools fallback because playwright-mcp and puppeteer-mcp are unavailable in this runtime.
+
+# Session 2026-02-19 23:42 CST
+Goal:
+- Implement F-004 join-by-six-digit-key flow with strict validation, clear recovery errors, and waiting-area transition for valid joins.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 3a456a51ebf6c87da6a923ac735f0adfec944f7f
+- SESSION_SCOPE_PATHS:
+  - backend/src/dev-server.ts
+  - backend/src/room-store.ts
+  - backend/test/room-store.test.ts
+  - frontend/src/dev-preview.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Extended backend room store with `joinRoom(playerDisplayName, roomCode)` and explicit join error codes.
+- Enforced strict room-key validation (`^\\d{6}$`) and clear backend errors for malformed, unknown/closed, and full-room join attempts.
+- Added backend API endpoint `POST /api/rooms/join` with payload validation and status mapping for join errors.
+- Updated join-room frontend flow to call backend join API, show user-facing recovery errors, and reveal waiting-area state on success.
+- Added waiting-area presentation with room key, joined player, seat count, and roster entries.
+- Added backend tests for join key validation, unknown-room rejection, successful join admission, and room-full protection.
+- Flipped only F-004.passes from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared tests passed; backend tests passed including new join validation/admission tests; frontend tests passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: UI e2e tool fallback order attempted
+- key outputs: playwright-mcp unavailable in current runtime toolset; puppeteer-mcp unavailable in current runtime toolset; fallback to chrome-devtools-mcp executed
+- commands: chrome-devtools automation with backend (4174) + frontend (5173), mobile-first viewport 390x844
+- key outputs: malformed key `12ab` rejected with message "Room key must be exactly six numeric digits."; unknown key `999999` rejected with message "Room key does not exist or room is closed."; valid join after host room creation transitioned to waiting area showing six-digit room key, joined player identity, and roster entries including host + joined player
+- commands: chrome-devtools responsive check at 844x390
+- key outputs: join controls remained visible and usable in landscape compact height
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-004
+- key outputs: OK: only F-004.passes changed from false to true
+
+Files changed:
+- backend/src/dev-server.ts
+- backend/src/room-store.ts
+- backend/test/room-store.test.ts
+- frontend/src/dev-preview.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-005
+
+Open risks/blockers:
+- UI e2e relied on chrome-devtools fallback because playwright-mcp and puppeteer-mcp are unavailable in this runtime.

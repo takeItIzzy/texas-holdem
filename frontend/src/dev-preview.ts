@@ -169,6 +169,15 @@ button[disabled] {
   font-weight: 700;
   letter-spacing: 0.08em;
 }
+.roster-list {
+  margin: 0.6rem 0 0;
+  padding-left: 1rem;
+  color: var(--ink);
+}
+.roster-list li {
+  margin: 0.28rem 0;
+  font-size: 0.88rem;
+}
 @media (min-width: 640px) {
   .panel {
     padding: 1.2rem;
@@ -392,24 +401,189 @@ function createRoomPage(): string {
 }
 
 function joinRoomPage(): string {
+  const script = `<script>
+(() => {
+  const apiBaseUrl = ${JSON.stringify(apiBaseUrl)};
+  const form = document.querySelector('[data-testid="join-room-form"]');
+  if (!form) {
+    return;
+  }
+
+  const nameInput = document.querySelector('[data-testid="join-player-name"]');
+  const roomCodeInput = document.querySelector('[data-testid="join-room-code"]');
+  const submitButton = document.querySelector('[data-testid="join-room-submit"]');
+  const errorBox = document.querySelector('[data-testid="join-room-error"]');
+  const waitingCard = document.querySelector('[data-testid="join-room-waiting"]');
+  const waitingCode = document.querySelector('[data-testid="waiting-room-code"]');
+  const waitingPlayer = document.querySelector('[data-testid="waiting-player-name"]');
+  const waitingCount = document.querySelector('[data-testid="waiting-player-count"]');
+  const waitingRoster = document.querySelector('[data-testid="waiting-roster"]');
+
+  if (!(nameInput instanceof HTMLInputElement) || !(roomCodeInput instanceof HTMLInputElement)) {
+    return;
+  }
+
+  const showError = (message) => {
+    if (!errorBox) {
+      return;
+    }
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+  };
+
+  const clearMessages = () => {
+    if (errorBox) {
+      errorBox.hidden = true;
+      errorBox.textContent = "";
+    }
+    if (waitingCard) {
+      waitingCard.hidden = true;
+    }
+  };
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    clearMessages();
+
+    const displayName = nameInput.value.trim();
+    const roomCode = roomCodeInput.value.trim();
+
+    if (!displayName) {
+      showError("Please enter your display name.");
+      return;
+    }
+
+    if (!/^\\d{6}$/.test(roomCode)) {
+      showError("Room key must be exactly six numeric digits.");
+      return;
+    }
+
+    if (submitButton instanceof HTMLButtonElement) {
+      submitButton.disabled = true;
+      submitButton.textContent = "Joining room...";
+    }
+
+    try {
+      const response = await fetch(apiBaseUrl + "/api/rooms/join", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ displayName, roomCode })
+      });
+
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch {
+        payload = {};
+      }
+
+      if (!response.ok) {
+        const fallbackMessage = "Unable to join room right now.";
+        const message =
+          payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
+        throw new Error(message);
+      }
+
+      if (waitingCode) {
+        waitingCode.textContent =
+          payload && typeof payload.roomCode === "string" ? payload.roomCode : roomCode;
+      }
+      if (waitingPlayer) {
+        waitingPlayer.textContent =
+          payload && typeof payload.joinedDisplayName === "string"
+            ? payload.joinedDisplayName
+            : displayName;
+      }
+      if (waitingCount) {
+        waitingCount.textContent =
+          payload && typeof payload.playerCount === "number" ? String(payload.playerCount) : "?";
+      }
+      if (waitingRoster instanceof HTMLElement) {
+        waitingRoster.innerHTML = "";
+        const players =
+          payload &&
+          typeof payload === "object" &&
+          Array.isArray(payload.players) &&
+          payload.players.length > 0
+            ? payload.players
+            : [];
+
+        for (const entry of players) {
+          if (!entry || typeof entry !== "object") {
+            continue;
+          }
+          const name =
+            "displayName" in entry && typeof entry.displayName === "string"
+              ? entry.displayName
+              : "Unknown";
+          const seat =
+            "seatIndex" in entry && typeof entry.seatIndex === "number"
+              ? "Seat " + String(entry.seatIndex + 1)
+              : "Seat ?";
+          const hostSuffix =
+            "isHost" in entry && entry.isHost === true ? " (host)" : "";
+          const listItem = document.createElement("li");
+          listItem.textContent = seat + ": " + name + hostSuffix;
+          waitingRoster.appendChild(listItem);
+        }
+      }
+
+      if (waitingCard) {
+        waitingCard.hidden = false;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unexpected error while joining room.";
+      showError(message);
+    } finally {
+      if (submitButton instanceof HTMLButtonElement) {
+        submitButton.disabled = false;
+        submitButton.textContent = "Join room";
+      }
+    }
+  });
+})();
+</script>`;
+
   return htmlLayout({
     title: "Join Room",
     route: "join-room",
-    subtitle: "Player join shell with room-key input path.",
+    subtitle: "Enter a valid room key, recover from errors, and move into waiting area on success.",
     body: `
       <form aria-label="Join room form" data-testid="join-room-form">
         <label>
           Player display name
-          <input type="text" placeholder="e.g. Mia" maxlength="24" />
+          <input
+            type="text"
+            placeholder="e.g. Mia"
+            maxlength="24"
+            data-testid="join-player-name"
+          />
         </label>
         <label>
           Six-digit room key
-          <input type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
+          <input
+            type="text"
+            inputmode="numeric"
+            maxlength="6"
+            placeholder="123456"
+            data-testid="join-room-code"
+          />
         </label>
-        <button type="button">Join room</button>
+        <button type="submit" data-testid="join-room-submit">Join room</button>
       </form>
+      <p class="inline-error" data-testid="join-room-error" hidden></p>
+      <section class="result-card" data-testid="join-room-waiting" hidden>
+        <h2>Waiting area</h2>
+        <div class="result-row"><span>Room key</span> <code data-testid="waiting-room-code">------</code></div>
+        <div class="result-row"><span>You joined as</span> <strong data-testid="waiting-player-name">-</strong></div>
+        <div class="result-row"><span>Players seated</span> <strong data-testid="waiting-player-count">-</strong></div>
+        <ul class="roster-list" data-testid="waiting-roster"></ul>
+      </section>
       <a class="alt-link" href="/" data-testid="back-lobby-link">← Back to lobby</a>
-    `
+    `,
+    script
   });
 }
 

@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 
 import { BACKEND_BROADCAST_EVENTS } from "./contracts-consumer.ts";
-import { RoomCreationError, createRoomStore } from "./room-store.ts";
+import { RoomCreationError, RoomJoinError, createRoomStore } from "./room-store.ts";
 
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number(process.env.PORT ?? 4174);
@@ -62,6 +62,19 @@ function readJsonBody(req: import("node:http").IncomingMessage): Promise<unknown
   });
 }
 
+function mapRoomErrorToStatus(error: RoomCreationError | RoomJoinError): number {
+  const statusByCode: Record<string, number> = {
+    DISPLAY_NAME_REQUIRED: 400,
+    DISPLAY_NAME_TOO_LONG: 400,
+    ROOM_CODE_INVALID: 400,
+    ROOM_NOT_FOUND: 404,
+    ROOM_FULL: 409,
+    ROOM_CODE_EXHAUSTED: 503
+  };
+
+  return statusByCode[error.code] ?? 500;
+}
+
 const server = createServer(async (req, res) => {
   if (!req.url) {
     sendJson(res, 400, { error: "bad request" });
@@ -89,7 +102,7 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    if (url.pathname === "/api/rooms" && method === "POST") {
+    if (method === "POST" && (url.pathname === "/api/rooms" || url.pathname === "/api/rooms/join")) {
       try {
         const body = await readJsonBody(req);
         if (!body || typeof body !== "object") {
@@ -97,23 +110,44 @@ const server = createServer(async (req, res) => {
           return;
         }
 
-        const { displayName } = body as { displayName?: unknown };
+        if (url.pathname === "/api/rooms") {
+          const { displayName } = body as { displayName?: unknown };
+          if (typeof displayName !== "string") {
+            sendJson(res, 400, { error: "displayName must be a string." }, true);
+            return;
+          }
+
+          const result = roomStore.createRoom(displayName);
+          sendJson(res, 201, result, true);
+          return;
+        }
+
+        const { displayName, roomCode } = body as {
+          displayName?: unknown;
+          roomCode?: unknown;
+        };
+
         if (typeof displayName !== "string") {
           sendJson(res, 400, { error: "displayName must be a string." }, true);
           return;
         }
 
-        const result = roomStore.createRoom(displayName);
-        sendJson(res, 201, result, true);
+        if (typeof roomCode !== "string") {
+          sendJson(res, 400, { error: "roomCode must be a string." }, true);
+          return;
+        }
+
+        const result = roomStore.joinRoom(displayName, roomCode);
+        sendJson(res, 200, result, true);
         return;
       } catch (error) {
-        if (error instanceof RoomCreationError) {
-          const statusByCode: Record<RoomCreationError["code"], number> = {
-            DISPLAY_NAME_REQUIRED: 400,
-            DISPLAY_NAME_TOO_LONG: 400,
-            ROOM_CODE_EXHAUSTED: 503
-          };
-          sendJson(res, statusByCode[error.code], { error: error.message, code: error.code }, true);
+        if (error instanceof RoomCreationError || error instanceof RoomJoinError) {
+          sendJson(
+            res,
+            mapRoomErrorToStatus(error),
+            { error: error.message, code: error.code },
+            true
+          );
           return;
         }
 
@@ -127,7 +161,7 @@ const server = createServer(async (req, res) => {
           return;
         }
 
-        sendJson(res, 500, { error: "Unexpected server error while creating room." }, true);
+        sendJson(res, 500, { error: "Unexpected server error while processing room request." }, true);
         return;
       }
     }
