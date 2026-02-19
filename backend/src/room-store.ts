@@ -201,6 +201,7 @@ export interface RoomRosterSnapshot {
   bigBlindAmountPosted: number;
   minimumRaiseAmount: number;
   currentBetByPlayerId: Record<string, number>;
+  pendingActionPlayerIds: string[];
   expectedNextActions: HandExpectedAction[];
   playerCount: number;
   players: RoomRosterPlayer[];
@@ -239,6 +240,7 @@ interface HandRuntime {
   lockedBlindConfig: BlindConfig;
   minimumRaiseAmount: number;
   currentBetByPlayerId: Map<string, number>;
+  pendingActionPlayerIds: Set<string>;
 }
 
 export interface RoomRecord {
@@ -525,9 +527,15 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
   function buildRosterSnapshot(room: RoomRecord): RoomRosterSnapshot {
     const runtime = room.handRuntime;
     const currentBetByPlayerId: Record<string, number> = {};
+    const pendingActionPlayerIds: string[] = [];
     if (runtime) {
       for (const [playerId, amount] of runtime.currentBetByPlayerId.entries()) {
         currentBetByPlayerId[playerId] = amount;
+      }
+      for (const player of room.state.players.slice().sort((left, right) => left.seatIndex - right.seatIndex)) {
+        if (runtime.pendingActionPlayerIds.has(player.playerId)) {
+          pendingActionPlayerIds.push(player.playerId);
+        }
       }
     }
 
@@ -549,6 +557,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       bigBlindAmountPosted: runtime?.bigBlindAmountPosted ?? 0,
       minimumRaiseAmount: runtime?.minimumRaiseAmount ?? 0,
       currentBetByPlayerId,
+      pendingActionPlayerIds,
       expectedNextActions: getExpectedNextActions(room.state.street, room.status),
       playerCount: room.state.players.filter((player) => player.isConnected).length,
       players: room.state.players.map((player) => ({
@@ -706,11 +715,6 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     return next ?? connected[0] ?? null;
   }
 
-  function selectActingPlayerId(room: RoomRecord): string | null {
-    const connected = getConnectedPlayersSorted(room);
-    return connected[0]?.playerId ?? null;
-  }
-
   function determineDealerSeatIndex(
     room: RoomRecord,
     connected: RoomStateSnapshot["players"]
@@ -802,7 +806,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       bigBlindAmountPosted: params.bigBlindAmountPosted,
       lockedBlindConfig: copyBlindConfig(params.lockedBlindConfig),
       minimumRaiseAmount: params.lockedBlindConfig.bigBlind,
-      currentBetByPlayerId
+      currentBetByPlayerId,
+      pendingActionPlayerIds: new Set<string>()
     };
 
     currentBetByPlayerId.set(params.smallBlindPlayerId, params.smallBlindAmountPosted);
@@ -832,14 +837,199 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     return cards;
   }
 
-  function selectNextActionPlayer(room: RoomRecord, currentSeatIndex: number): string | null {
-    const candidates = room.state.players
-      .filter((player) => player.isConnected && !player.hasFolded && !player.isAllIn && player.chips > 0)
+  function isPlayerActionable(player: RoomStateSnapshot["players"][number]): boolean {
+    return player.isConnected && !player.hasFolded && !player.isAllIn && player.chips > 0;
+  }
+
+  function getActionablePlayersSorted(room: RoomRecord): RoomStateSnapshot["players"] {
+    return room.state.players
+      .filter((player) => isPlayerActionable(player))
       .slice()
       .sort((left, right) => left.seatIndex - right.seatIndex);
+  }
+
+  function getActiveNonFoldedPlayersSorted(room: RoomRecord): RoomStateSnapshot["players"] {
+    return room.state.players
+      .filter((player) => player.isConnected && !player.hasFolded)
+      .slice()
+      .sort((left, right) => left.seatIndex - right.seatIndex);
+  }
+
+  function selectFirstPostflopActor(room: RoomRecord): string | null {
+    const actionable = getActionablePlayersSorted(room);
+    if (actionable.length === 0) {
+      return null;
+    }
+
+    const dealerSeatIndex = room.handRuntime?.dealerButtonSeatIndex ?? room.dealerButtonSeatIndex;
+    if (dealerSeatIndex === null) {
+      return actionable[0]?.playerId ?? null;
+    }
+
+    const next = selectNextConnectedPlayerAfterSeat(actionable, dealerSeatIndex);
+    return next?.playerId ?? actionable[0]?.playerId ?? null;
+  }
+
+  function setPendingActionPlayersForRound(
+    room: RoomRecord,
+    runtime: HandRuntime,
+    actingPlayerId: string | null
+  ): void {
+    runtime.pendingActionPlayerIds.clear();
+    const actionable = getActionablePlayersSorted(room);
+    if (!actingPlayerId || actionable.length === 0) {
+      return;
+    }
+
+    const firstIndex = actionable.findIndex((player) => player.playerId === actingPlayerId);
+    if (firstIndex < 0) {
+      for (const player of actionable) {
+        runtime.pendingActionPlayerIds.add(player.playerId);
+      }
+      return;
+    }
+
+    for (let offset = 0; offset < actionable.length; offset += 1) {
+      const current = actionable[(firstIndex + offset) % actionable.length];
+      if (current) {
+        runtime.pendingActionPlayerIds.add(current.playerId);
+      }
+    }
+  }
+
+  function prunePendingActionPlayers(room: RoomRecord, runtime: HandRuntime): void {
+    for (const playerId of [...runtime.pendingActionPlayerIds]) {
+      const player = room.state.players.find((entry) => entry.playerId === playerId);
+      if (!player || !isPlayerActionable(player)) {
+        runtime.pendingActionPlayerIds.delete(playerId);
+      }
+    }
+  }
+
+  function resetPendingActionPlayersAfterBetIncrease(
+    room: RoomRecord,
+    runtime: HandRuntime,
+    actorPlayerId: string
+  ): void {
+    runtime.pendingActionPlayerIds.clear();
+    const actionable = getActionablePlayersSorted(room);
+    for (const player of actionable) {
+      if (player.playerId !== actorPlayerId) {
+        runtime.pendingActionPlayerIds.add(player.playerId);
+      }
+    }
+  }
+
+  function resetRoundBets(room: RoomRecord, runtime: HandRuntime): void {
+    room.state.highestBet = 0;
+    runtime.minimumRaiseAmount = runtime.lockedBlindConfig.bigBlind;
+    for (const [playerId] of runtime.currentBetByPlayerId.entries()) {
+      runtime.currentBetByPlayerId.set(playerId, 0);
+    }
+  }
+
+  function revealCardsForStreet(room: RoomRecord, street: HandStreet): void {
+    if (street === "flop") {
+      room.state.communityCards.push(...drawCards(room, FLOP_CARD_COUNT));
+      return;
+    }
+
+    if (street === "turn" || street === "river") {
+      room.state.communityCards.push(...drawCards(room, TURN_OR_RIVER_CARD_COUNT));
+    }
+  }
+
+  function revealRemainingCommunityCardsForShowdown(room: RoomRecord): void {
+    const remaining = Math.max(0, 5 - room.state.communityCards.length);
+    if (remaining > 0) {
+      room.state.communityCards.push(...drawCards(room, remaining));
+    }
+  }
+
+  function shouldShortCircuitToShowdown(room: RoomRecord, runtime: HandRuntime): boolean {
+    const activePlayers = getActiveNonFoldedPlayersSorted(room);
+    if (activePlayers.length <= 1) {
+      return true;
+    }
+
+    if (runtime.pendingActionPlayerIds.size > 0) {
+      return false;
+    }
+
+    const actionable = getActionablePlayersSorted(room);
+    return actionable.length <= 1;
+  }
+
+  function maybeAdvanceStreetAfterAction(room: RoomRecord, runtime: HandRuntime): void {
+    prunePendingActionPlayers(room, runtime);
+    const currentStreet = room.state.street;
+    if (!isHandStreet(currentStreet)) {
+      return;
+    }
+
+    if (currentStreet === "showdown" || currentStreet === "complete") {
+      room.state.actingPlayerId = null;
+      runtime.pendingActionPlayerIds.clear();
+      return;
+    }
+
+    if (shouldShortCircuitToShowdown(room, runtime)) {
+      revealRemainingCommunityCardsForShowdown(room);
+      room.state.street = "showdown";
+      room.state.actingPlayerId = null;
+      runtime.pendingActionPlayerIds.clear();
+      return;
+    }
+
+    const settled = runtime.pendingActionPlayerIds.size === 0;
+    if (!settled) {
+      return;
+    }
+
+    const nextStreet = NEXT_STREET_BY_CURRENT[currentStreet];
+    if (!nextStreet) {
+      room.state.actingPlayerId = null;
+      runtime.pendingActionPlayerIds.clear();
+      return;
+    }
+
+    if (nextStreet === "showdown") {
+      revealRemainingCommunityCardsForShowdown(room);
+      room.state.street = "showdown";
+      room.state.actingPlayerId = null;
+      runtime.pendingActionPlayerIds.clear();
+      return;
+    }
+
+    room.state.street = nextStreet;
+    revealCardsForStreet(room, nextStreet);
+    resetRoundBets(room, runtime);
+    const nextActor = selectFirstPostflopActor(room);
+    room.state.actingPlayerId = nextActor;
+    setPendingActionPlayersForRound(room, runtime, nextActor);
+    prunePendingActionPlayers(room, runtime);
+    if (runtime.pendingActionPlayerIds.size === 0 && shouldShortCircuitToShowdown(room, runtime)) {
+      revealRemainingCommunityCardsForShowdown(room);
+      room.state.street = "showdown";
+      room.state.actingPlayerId = null;
+      runtime.pendingActionPlayerIds.clear();
+    }
+  }
+
+  function selectNextPendingActionPlayer(
+    room: RoomRecord,
+    runtime: HandRuntime,
+    currentSeatIndex: number
+  ): string | null {
+    const candidates = getActionablePlayersSorted(room).filter((player) =>
+      runtime.pendingActionPlayerIds.has(player.playerId)
+    );
+    if (candidates.length === 0) {
+      return null;
+    }
 
     const next = selectNextConnectedPlayerAfterSeat(candidates, currentSeatIndex);
-    return next?.playerId ?? null;
+    return next?.playerId ?? candidates[0]?.playerId ?? null;
   }
 
   function setBlindConfig(
@@ -942,6 +1132,9 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       const nextActor = selectNextConnectedPlayerAfterSeat(connectedPlayers, bigBlindPlayer.seatIndex);
       room.state.actingPlayerId = nextActor?.playerId ?? null;
     }
+    const runtime = requireHandRuntime(room);
+    setPendingActionPlayersForRound(room, runtime, room.state.actingPlayerId);
+    prunePendingActionPlayers(room, runtime);
 
     const roster = buildRosterSnapshot(room);
 
@@ -986,6 +1179,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     const toCall = Math.max(0, room.state.highestBet - actorContribution);
     let amountCommitted = 0;
     let totalContribution = actorContribution;
+    let increasedHighestBet = false;
 
     switch (action.type) {
       case "fold": {
@@ -1048,7 +1242,9 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         totalContribution = target;
         runtime.currentBetByPlayerId.set(actorPlayerId, totalContribution);
         room.state.pot += amountCommitted;
+        const previousHighest = room.state.highestBet;
         room.state.highestBet = totalContribution;
+        increasedHighestBet = totalContribution > previousHighest;
         runtime.minimumRaiseAmount = totalContribution;
         if (actor.chips === 0) {
           actor.isAllIn = true;
@@ -1091,6 +1287,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         runtime.currentBetByPlayerId.set(actorPlayerId, totalContribution);
         room.state.pot += amountCommitted;
         room.state.highestBet = totalContribution;
+        increasedHighestBet = true;
         runtime.minimumRaiseAmount = totalContribution - previousHighest;
         if (actor.chips === 0) {
           actor.isAllIn = true;
@@ -1112,6 +1309,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         if (totalContribution > previousHighest) {
           const raiseAmount = totalContribution - previousHighest;
           room.state.highestBet = totalContribution;
+          increasedHighestBet = true;
           if (raiseAmount >= runtime.minimumRaiseAmount) {
             runtime.minimumRaiseAmount = raiseAmount;
           }
@@ -1123,7 +1321,18 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       }
     }
 
-    room.state.actingPlayerId = selectNextActionPlayer(room, actor.seatIndex);
+    runtime.pendingActionPlayerIds.delete(actor.playerId);
+    if (increasedHighestBet) {
+      resetPendingActionPlayersAfterBetIncrease(room, runtime, actor.playerId);
+    }
+    prunePendingActionPlayers(room, runtime);
+
+    const streetBeforeResolution = room.state.street;
+    maybeAdvanceStreetAfterAction(room, runtime);
+    if (room.state.street === streetBeforeResolution) {
+      room.state.actingPlayerId = selectNextPendingActionPlayer(room, runtime, actor.seatIndex);
+    }
+
     const roster = buildRosterSnapshot(room);
 
     return {
@@ -1182,15 +1391,23 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       throw new RoomHandStateError("HAND_ALREADY_COMPLETE", "Hand is already complete.");
     }
 
-    if (currentStreet === "preflop") {
-      room.state.communityCards.push(...drawCards(room, FLOP_CARD_COUNT));
-    } else if (currentStreet === "flop" || currentStreet === "turn") {
-      room.state.communityCards.push(...drawCards(room, TURN_OR_RIVER_CARD_COUNT));
-    }
-
     room.state.street = nextStreet;
-    room.state.actingPlayerId =
-      nextStreet === "showdown" || nextStreet === "complete" ? null : selectActingPlayerId(room);
+    const runtime = requireHandRuntime(room);
+    if (nextStreet === "flop" || nextStreet === "turn" || nextStreet === "river") {
+      revealCardsForStreet(room, nextStreet);
+      resetRoundBets(room, runtime);
+      const nextActor = selectFirstPostflopActor(room);
+      room.state.actingPlayerId = nextActor;
+      setPendingActionPlayersForRound(room, runtime, nextActor);
+      prunePendingActionPlayers(room, runtime);
+    } else if (nextStreet === "showdown") {
+      revealRemainingCommunityCardsForShowdown(room);
+      room.state.actingPlayerId = null;
+      runtime.pendingActionPlayerIds.clear();
+    } else {
+      room.state.actingPlayerId = null;
+      runtime.pendingActionPlayerIds.clear();
+    }
 
     if (nextStreet === "complete" && room.dealerButtonSeatIndex !== null) {
       const connectedPlayers = getConnectedPlayersSorted(room);

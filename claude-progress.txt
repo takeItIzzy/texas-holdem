@@ -639,3 +639,63 @@ Next candidate features:
 
 Open risks/blockers:
 - Betting-round closure and street-advance settlement logic remain for F-011; current F-010 action execution rotates next actor but does not yet close rounds.
+
+# Session 2026-02-20 01:17 CST
+Goal:
+- Implement F-011 betting-round closure so streets advance only after action settlement, with direct showdown short-circuit when no further actions are possible.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 354fc7aa1ce159f6d8ee3afa7770fc436781b7fd
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/test/room-store.test.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added per-round pending actor tracking in hand runtime (`pendingActionPlayerIds`) and exposed it in roster snapshots.
+- Initialized pending actor queue at hand start based on acting player order.
+- Upgraded `performAction` to mutate pending actors after each move, reset pending set on bet/raise/highest-bet increases, and choose next actor from pending set.
+- Implemented automatic betting-round settlement after actions:
+  - advance to next street only when pending actors are fully settled,
+  - reset per-round betting state (`highestBet`, `currentBetByPlayerId`, `minimumRaiseAmount`) on each new betting street,
+  - set postflop first actor correctly as first actionable player left of dealer.
+- Implemented showdown short-circuit path when no further actions are possible (single remaining active player or all pending decisions resolved with at most one actionable stack).
+- Ensured short-circuit to showdown reveals all remaining community cards immediately.
+- Aligned host `advanceHandPhase` transitions with round-bet reset/pending tracking model for consistency with action-driven progression.
+- Added integration tests for:
+  - preserving big blind option before preflop auto-advance,
+  - automatic flop transition after pending actors settle,
+  - direct showdown short-circuit on all-in/call with no remaining betting actions.
+- Flipped only F-011.passes from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend tests passed; backend now includes F-011 tests for pending actors, preflop closure, and all-in showdown short-circuit
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: API e2e on backend `127.0.0.1:4174` (3-player preflop pending progression + heads-up all-in short-circuit)
+- key outputs: 3-player flow stayed `preflop` after host call and SB call, then auto-advanced to `flop` only after BB check (`communityCount=3`, `highestBet=0`); heads-up flow stayed `preflop` after host all-in with villain pending, then auto-jumped to `showdown` after villain call (`communityCount=5`, `actingPlayerId=null`, pending list empty)
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-011
+- key outputs: OK: only F-011.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/test/room-store.test.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-012
+
+Open risks/blockers:
+- Showdown currently exposes cards and street control but does not yet perform winner/side-pot settlement; this remains in later payout-resolution features.

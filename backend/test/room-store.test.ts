@@ -184,6 +184,88 @@ test("performAction enforces turn ownership, check/call rules, and min-raise sta
   assert.equal(p2AllIn.actingPlayerId, created.hostPlayerId);
 });
 
+test("performAction keeps big blind option open and advances to flop only after pending actors settle", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700011",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
+
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(started.street, "preflop");
+  assert.equal(started.actingPlayerId, created.hostPlayerId);
+  assert.deepEqual(started.pendingActionPlayerIds, [
+    created.hostPlayerId,
+    p1.joinedPlayerId,
+    p2.joinedPlayerId
+  ]);
+
+  const hostCall = roomStore.performAction(created.hostPlayerId, created.roomCode, { type: "call" });
+  assert.equal(hostCall.street, "preflop");
+  assert.equal(hostCall.actingPlayerId, p1.joinedPlayerId);
+  assert.deepEqual(hostCall.pendingActionPlayerIds, [p1.joinedPlayerId, p2.joinedPlayerId]);
+
+  const p1Call = roomStore.performAction(p1.joinedPlayerId, created.roomCode, { type: "call" });
+  assert.equal(p1Call.street, "preflop");
+  assert.equal(p1Call.actingPlayerId, p2.joinedPlayerId);
+  assert.equal(p1Call.communityCards.length, 0);
+  assert.deepEqual(p1Call.pendingActionPlayerIds, [p2.joinedPlayerId]);
+
+  const p2Check = roomStore.performAction(p2.joinedPlayerId, created.roomCode, { type: "check" });
+  assert.equal(p2Check.street, "flop");
+  assert.equal(p2Check.communityCards.length, 3);
+  assert.equal(p2Check.highestBet, 0);
+  assert.equal(p2Check.actingPlayerId, p1.joinedPlayerId);
+  assert.equal(p2Check.currentBetByPlayerId[created.hostPlayerId], 0);
+  assert.equal(p2Check.currentBetByPlayerId[p1.joinedPlayerId], 0);
+  assert.equal(p2Check.currentBetByPlayerId[p2.joinedPlayerId], 0);
+  assert.deepEqual(p2Check.pendingActionPlayerIds, [
+    created.hostPlayerId,
+    p1.joinedPlayerId,
+    p2.joinedPlayerId
+  ]);
+});
+
+test("performAction short-circuits directly to showdown when no further actions are possible", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700012",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1"
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(started.street, "preflop");
+  assert.equal(started.actingPlayerId, created.hostPlayerId);
+
+  const hostAllIn = roomStore.performAction(created.hostPlayerId, created.roomCode, { type: "all-in" });
+  assert.equal(hostAllIn.street, "preflop");
+  assert.equal(hostAllIn.actingPlayerId, joined.joinedPlayerId);
+  assert.deepEqual(hostAllIn.pendingActionPlayerIds, [joined.joinedPlayerId]);
+
+  const villainCall = roomStore.performAction(joined.joinedPlayerId, created.roomCode, { type: "call" });
+  assert.equal(villainCall.amountCommitted, 980);
+  assert.equal(villainCall.street, "showdown");
+  assert.equal(villainCall.communityCards.length, 5);
+  assert.equal(villainCall.actingPlayerId, null);
+  assert.deepEqual(villainCall.pendingActionPlayerIds, []);
+  assert.deepEqual(villainCall.expectedNextActions, ["resolve_showdown", "complete_hand"]);
+
+  const showdownView = roomStore.getPlayerHandView(created.hostPlayerId, created.roomCode);
+  const opponent = showdownView.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.equal(showdownView.street, "showdown");
+  assert.ok(opponent?.holeCards);
+  assert.equal(opponent?.holeCards?.length, 2);
+});
+
 test("join rejects malformed and unknown room keys with explicit errors", () => {
   const roomStore = createRoomStore({
     nextRoomCode: () => "111111",
