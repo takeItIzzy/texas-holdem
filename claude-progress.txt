@@ -1606,6 +1606,50 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires escalation for baseline/dev server checks.
 
+# Session 2026-02-20 05:51 CST
+Goal:
+- Repair failing initializer baseline after localized smoke assertion drift and confirm application completion status.
+
+Current baseline check:
+- init.sh: pass (with sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 6cc38842f00f0ac1ba99d4e18595fc65a45f91f1
+- SESSION_SCOPE_PATHS:
+  - webapp/index.html
+  - claude-progress.txt
+
+Work completed:
+- Reconstructed session state and confirmed `feature_list.json` has `0` remaining entries with `passes=false`.
+- Diagnosed baseline failure root cause: `scripts/smoke_baseline.sh` now asserts localized title `德州扑克本地派对`, while `webapp/index.html` still exposed `Texas Holdem Party Local`.
+- Repaired baseline by aligning stub page metadata/content in `webapp/index.html`:
+  - `<html lang>` from `en` to `zh-CN`
+  - `<title>` from `Texas Holdem Party Local` to `德州扑克本地派对`
+  - `<h1>` from `Texas Holdem Party Local` to `德州扑克本地派对`
+- No feature pass flip performed because no remaining incomplete features exist.
+
+Verification evidence:
+- commands: jq -r '[ .[] | select(.passes==false) ] | length' feature_list.json
+- key outputs: `0`
+- commands: bash init.sh
+- key outputs: sandbox run failed with `EPERM listen 0.0.0.0:4173` (expected env constraint)
+- commands: bash init.sh (escalated)
+- key outputs: `stub server listening on http://0.0.0.0:4173` and `baseline smoke passed`
+
+Files changed:
+- webapp/index.html
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all feature_list items currently pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires escalation for baseline/dev server checks.
+
 # Session 2026-02-20 05:36 CST
 Goal:
 - Complete F-026 local-session observability with actionable backend logs and host-visible safe error diagnostics.
