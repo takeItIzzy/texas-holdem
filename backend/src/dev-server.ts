@@ -1,21 +1,29 @@
+import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 
 import { BACKEND_BROADCAST_EVENTS } from "./contracts-consumer.ts";
-import { RoomCreationError, RoomJoinError, createRoomStore } from "./room-store.ts";
+import {
+  RoomCreationError,
+  RoomJoinError,
+  RoomLeaveError,
+  createRoomStore
+} from "./room-store.ts";
 
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number(process.env.PORT ?? 4174);
 const roomStore = createRoomStore();
 const MAX_JSON_BODY_BYTES = 16 * 1024;
 
-function setApiCorsHeaders(res: import("node:http").ServerResponse): void {
+const streamSubscribersByRoomCode = new Map<string, Set<ServerResponse>>();
+
+function setApiCorsHeaders(res: ServerResponse): void {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 }
 
 function sendJson(
-  res: import("node:http").ServerResponse,
+  res: ServerResponse,
   statusCode: number,
   payload: Record<string, unknown>,
   useCors = false
@@ -26,6 +34,69 @@ function sendJson(
     setApiCorsHeaders(res);
   }
   res.end(JSON.stringify(payload));
+}
+
+function sendSseEvent(res: ServerResponse, eventName: string, payload: Record<string, unknown>): void {
+  res.write(`event: ${eventName}\n`);
+  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+function publishRosterEvent(params: {
+  roomCode: string;
+  eventType: "sync" | "join" | "leave";
+  changedPlayerId?: string;
+  changedDisplayName?: string;
+}): void {
+  const subscribers = streamSubscribersByRoomCode.get(params.roomCode);
+  if (!subscribers || subscribers.size === 0) {
+    return;
+  }
+
+  let roster;
+  try {
+    roster = roomStore.getRoster(params.roomCode);
+  } catch {
+    return;
+  }
+
+  const payload = {
+    ...roster,
+    eventType: params.eventType,
+    changedPlayerId: params.changedPlayerId ?? null,
+    changedDisplayName: params.changedDisplayName ?? null,
+    occurredAtMs: Date.now()
+  };
+
+  for (const subscriber of subscribers) {
+    sendSseEvent(subscriber, "roster", payload);
+  }
+}
+
+function removeSubscriber(roomCode: string, res: ServerResponse): void {
+  const subscribers = streamSubscribersByRoomCode.get(roomCode);
+  if (!subscribers) {
+    return;
+  }
+
+  subscribers.delete(res);
+  if (subscribers.size === 0) {
+    streamSubscribersByRoomCode.delete(roomCode);
+  }
+}
+
+function mapRoomErrorToStatus(error: RoomCreationError | RoomJoinError | RoomLeaveError): number {
+  const statusByCode: Record<string, number> = {
+    DISPLAY_NAME_REQUIRED: 400,
+    DISPLAY_NAME_TOO_LONG: 400,
+    ROOM_CODE_INVALID: 400,
+    ROOM_NOT_FOUND: 404,
+    PLAYER_NOT_FOUND: 404,
+    ROOM_FULL: 409,
+    HOST_LEAVE_NOT_ALLOWED: 409,
+    ROOM_CODE_EXHAUSTED: 503
+  };
+
+  return statusByCode[error.code] ?? 500;
 }
 
 function readJsonBody(req: import("node:http").IncomingMessage): Promise<unknown> {
@@ -62,19 +133,6 @@ function readJsonBody(req: import("node:http").IncomingMessage): Promise<unknown
   });
 }
 
-function mapRoomErrorToStatus(error: RoomCreationError | RoomJoinError): number {
-  const statusByCode: Record<string, number> = {
-    DISPLAY_NAME_REQUIRED: 400,
-    DISPLAY_NAME_TOO_LONG: 400,
-    ROOM_CODE_INVALID: 400,
-    ROOM_NOT_FOUND: 404,
-    ROOM_FULL: 409,
-    ROOM_CODE_EXHAUSTED: 503
-  };
-
-  return statusByCode[error.code] ?? 500;
-}
-
 const server = createServer(async (req, res) => {
   if (!req.url) {
     sendJson(res, 400, { error: "bad request" });
@@ -102,7 +160,53 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    if (method === "POST" && (url.pathname === "/api/rooms" || url.pathname === "/api/rooms/join")) {
+    if (method === "GET" && url.pathname === "/api/rooms/stream") {
+      const roomCode = url.searchParams.get("roomCode") ?? "";
+
+      try {
+        const roster = roomStore.getRoster(roomCode);
+
+        res.statusCode = 200;
+        setApiCorsHeaders(res);
+        res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.setHeader("Connection", "keep-alive");
+        res.setHeader("X-Accel-Buffering", "no");
+
+        sendSseEvent(res, "roster", {
+          ...roster,
+          eventType: "sync",
+          changedPlayerId: null,
+          changedDisplayName: null,
+          occurredAtMs: Date.now()
+        });
+
+        const subscribers = streamSubscribersByRoomCode.get(roster.roomCode) ?? new Set<ServerResponse>();
+        subscribers.add(res);
+        streamSubscribersByRoomCode.set(roster.roomCode, subscribers);
+
+        const heartbeat = setInterval(() => {
+          if (!res.writableEnded) {
+            sendSseEvent(res, "ping", { time: Date.now() });
+          }
+        }, 15_000);
+
+        req.on("close", () => {
+          clearInterval(heartbeat);
+          removeSubscriber(roster.roomCode, res);
+        });
+        return;
+      } catch (error) {
+        if (error instanceof RoomJoinError) {
+          sendJson(res, mapRoomErrorToStatus(error), { error: error.message, code: error.code }, true);
+          return;
+        }
+        sendJson(res, 500, { error: "Unable to open room stream." }, true);
+        return;
+      }
+    }
+
+    if (method === "POST" && (url.pathname === "/api/rooms" || url.pathname === "/api/rooms/join" || url.pathname === "/api/rooms/leave")) {
       try {
         const body = await readJsonBody(req);
         if (!body || typeof body !== "object") {
@@ -122,13 +226,40 @@ const server = createServer(async (req, res) => {
           return;
         }
 
-        const { displayName, roomCode } = body as {
-          displayName?: unknown;
+        if (url.pathname === "/api/rooms/join") {
+          const { displayName, roomCode } = body as {
+            displayName?: unknown;
+            roomCode?: unknown;
+          };
+
+          if (typeof displayName !== "string") {
+            sendJson(res, 400, { error: "displayName must be a string." }, true);
+            return;
+          }
+
+          if (typeof roomCode !== "string") {
+            sendJson(res, 400, { error: "roomCode must be a string." }, true);
+            return;
+          }
+
+          const result = roomStore.joinRoom(displayName, roomCode);
+          sendJson(res, 200, result, true);
+          publishRosterEvent({
+            roomCode: result.roomCode,
+            eventType: "join",
+            changedPlayerId: result.joinedPlayerId,
+            changedDisplayName: result.joinedDisplayName
+          });
+          return;
+        }
+
+        const { playerId, roomCode } = body as {
+          playerId?: unknown;
           roomCode?: unknown;
         };
 
-        if (typeof displayName !== "string") {
-          sendJson(res, 400, { error: "displayName must be a string." }, true);
+        if (typeof playerId !== "string") {
+          sendJson(res, 400, { error: "playerId must be a string." }, true);
           return;
         }
 
@@ -137,11 +268,21 @@ const server = createServer(async (req, res) => {
           return;
         }
 
-        const result = roomStore.joinRoom(displayName, roomCode);
+        const result = roomStore.leaveRoom(playerId, roomCode);
         sendJson(res, 200, result, true);
+        publishRosterEvent({
+          roomCode: result.roomCode,
+          eventType: "leave",
+          changedPlayerId: result.leftPlayerId,
+          changedDisplayName: result.leftDisplayName
+        });
         return;
       } catch (error) {
-        if (error instanceof RoomCreationError || error instanceof RoomJoinError) {
+        if (
+          error instanceof RoomCreationError ||
+          error instanceof RoomJoinError ||
+          error instanceof RoomLeaveError
+        ) {
           sendJson(
             res,
             mapRoomErrorToStatus(error),

@@ -4,7 +4,7 @@ const host = process.env.HOST ?? "0.0.0.0";
 const port = Number(process.env.PORT ?? 5173);
 const apiBaseUrl = process.env.API_BASE_URL ?? "http://127.0.0.1:4174";
 
-type RouteKey = "lobby" | "create-room" | "join-room";
+type RouteKey = "lobby" | "create-room" | "join-room" | "room";
 
 const styles = `
 :root {
@@ -178,6 +178,16 @@ button[disabled] {
   margin: 0.28rem 0;
   font-size: 0.88rem;
 }
+.ghost {
+  margin-top: 0.75rem;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: #f4fbf7;
+  color: var(--accent);
+  font-size: 0.92rem;
+  padding: 0.72rem;
+}
 @media (min-width: 640px) {
   .panel {
     padding: 1.2rem;
@@ -278,10 +288,6 @@ function createRoomPage(): string {
   const nameInput = document.querySelector('[data-testid="host-display-name"]');
   const submitButton = document.querySelector('[data-testid="create-room-submit"]');
   const errorBox = document.querySelector('[data-testid="create-room-error"]');
-  const resultCard = document.querySelector('[data-testid="create-room-result"]');
-  const roomCodeValue = document.querySelector('[data-testid="room-code-value"]');
-  const hostNameValue = document.querySelector('[data-testid="host-name-value"]');
-  const hostRoleValue = document.querySelector('[data-testid="host-role-value"]');
 
   if (!(nameInput instanceof HTMLInputElement)) {
     return;
@@ -295,19 +301,13 @@ function createRoomPage(): string {
     errorBox.hidden = false;
   };
 
-  const clearMessages = () => {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
     if (errorBox) {
       errorBox.hidden = true;
       errorBox.textContent = "";
     }
-    if (resultCard) {
-      resultCard.hidden = true;
-    }
-  };
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    clearMessages();
 
     const displayName = nameInput.value.trim();
     if (!displayName) {
@@ -343,25 +343,27 @@ function createRoomPage(): string {
         throw new Error(message);
       }
 
-      if (roomCodeValue) {
-        roomCodeValue.textContent =
-          payload && typeof payload.roomCode === "string" ? payload.roomCode : "------";
+      const roomCode =
+        payload && typeof payload.roomCode === "string" ? payload.roomCode : "";
+      const hostPlayerId =
+        payload && typeof payload.hostPlayerId === "string" ? payload.hostPlayerId : "";
+      const hostDisplayName =
+        payload && typeof payload.hostDisplayName === "string"
+          ? payload.hostDisplayName
+          : displayName;
+
+      if (!roomCode || !hostPlayerId) {
+        throw new Error("Backend response missing room credentials.");
       }
-      if (hostNameValue) {
-        hostNameValue.textContent =
-          payload && typeof payload.hostDisplayName === "string"
-            ? payload.hostDisplayName
-            : displayName;
-      }
-      if (hostRoleValue) {
-        hostRoleValue.textContent =
-          payload && payload.role === "host"
-            ? "Host (room owner: start game / dissolve room)"
-            : "Host";
-      }
-      if (resultCard) {
-        resultCard.hidden = false;
-      }
+
+      const params = new URLSearchParams({
+        roomCode,
+        playerId: hostPlayerId,
+        displayName: hostDisplayName,
+        role: "host"
+      });
+
+      window.location.assign("/room?" + params.toString());
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unexpected error while creating room.";
       showError(message);
@@ -378,7 +380,7 @@ function createRoomPage(): string {
   return htmlLayout({
     title: "Create Room",
     route: "create-room",
-    subtitle: "Host enters a name, backend allocates room state, and returns a six-digit key.",
+    subtitle: "Host enters a name and moves into live room waiting area with generated key.",
     body: `
       <form aria-label="Create room form" data-testid="create-room-form">
         <label>
@@ -388,12 +390,6 @@ function createRoomPage(): string {
         <button type="submit" data-testid="create-room-submit">Create room key</button>
       </form>
       <p class="inline-error" data-testid="create-room-error" hidden></p>
-      <section class="result-card" data-testid="create-room-result" hidden>
-        <h2>Room created</h2>
-        <div class="result-row"><span>Room key</span> <code data-testid="room-code-value">------</code></div>
-        <div class="result-row"><span>Host</span> <strong data-testid="host-name-value">-</strong></div>
-        <div class="result-row"><span>Role</span> <strong data-testid="host-role-value">-</strong></div>
-      </section>
       <a class="alt-link" href="/" data-testid="back-lobby-link">← Back to lobby</a>
     `,
     script
@@ -413,11 +409,6 @@ function joinRoomPage(): string {
   const roomCodeInput = document.querySelector('[data-testid="join-room-code"]');
   const submitButton = document.querySelector('[data-testid="join-room-submit"]');
   const errorBox = document.querySelector('[data-testid="join-room-error"]');
-  const waitingCard = document.querySelector('[data-testid="join-room-waiting"]');
-  const waitingCode = document.querySelector('[data-testid="waiting-room-code"]');
-  const waitingPlayer = document.querySelector('[data-testid="waiting-player-name"]');
-  const waitingCount = document.querySelector('[data-testid="waiting-player-count"]');
-  const waitingRoster = document.querySelector('[data-testid="waiting-roster"]');
 
   if (!(nameInput instanceof HTMLInputElement) || !(roomCodeInput instanceof HTMLInputElement)) {
     return;
@@ -431,19 +422,13 @@ function joinRoomPage(): string {
     errorBox.hidden = false;
   };
 
-  const clearMessages = () => {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
     if (errorBox) {
       errorBox.hidden = true;
       errorBox.textContent = "";
     }
-    if (waitingCard) {
-      waitingCard.hidden = true;
-    }
-  };
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    clearMessages();
 
     const displayName = nameInput.value.trim();
     const roomCode = roomCodeInput.value.trim();
@@ -486,53 +471,25 @@ function joinRoomPage(): string {
         throw new Error(message);
       }
 
-      if (waitingCode) {
-        waitingCode.textContent =
-          payload && typeof payload.roomCode === "string" ? payload.roomCode : roomCode;
-      }
-      if (waitingPlayer) {
-        waitingPlayer.textContent =
-          payload && typeof payload.joinedDisplayName === "string"
-            ? payload.joinedDisplayName
-            : displayName;
-      }
-      if (waitingCount) {
-        waitingCount.textContent =
-          payload && typeof payload.playerCount === "number" ? String(payload.playerCount) : "?";
-      }
-      if (waitingRoster instanceof HTMLElement) {
-        waitingRoster.innerHTML = "";
-        const players =
-          payload &&
-          typeof payload === "object" &&
-          Array.isArray(payload.players) &&
-          payload.players.length > 0
-            ? payload.players
-            : [];
+      const joinedPlayerId =
+        payload && typeof payload.joinedPlayerId === "string" ? payload.joinedPlayerId : "";
+      const joinedDisplayName =
+        payload && typeof payload.joinedDisplayName === "string"
+          ? payload.joinedDisplayName
+          : displayName;
 
-        for (const entry of players) {
-          if (!entry || typeof entry !== "object") {
-            continue;
-          }
-          const name =
-            "displayName" in entry && typeof entry.displayName === "string"
-              ? entry.displayName
-              : "Unknown";
-          const seat =
-            "seatIndex" in entry && typeof entry.seatIndex === "number"
-              ? "Seat " + String(entry.seatIndex + 1)
-              : "Seat ?";
-          const hostSuffix =
-            "isHost" in entry && entry.isHost === true ? " (host)" : "";
-          const listItem = document.createElement("li");
-          listItem.textContent = seat + ": " + name + hostSuffix;
-          waitingRoster.appendChild(listItem);
-        }
+      if (!joinedPlayerId) {
+        throw new Error("Backend response missing player session id.");
       }
 
-      if (waitingCard) {
-        waitingCard.hidden = false;
-      }
+      const params = new URLSearchParams({
+        roomCode,
+        playerId: joinedPlayerId,
+        displayName: joinedDisplayName,
+        role: "player"
+      });
+
+      window.location.assign("/room?" + params.toString());
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unexpected error while joining room.";
       showError(message);
@@ -549,7 +506,7 @@ function joinRoomPage(): string {
   return htmlLayout({
     title: "Join Room",
     route: "join-room",
-    subtitle: "Enter a valid room key, recover from errors, and move into waiting area on success.",
+    subtitle: "Enter room key and move into synchronized waiting area.",
     body: `
       <form aria-label="Join room form" data-testid="join-room-form">
         <label>
@@ -574,13 +531,218 @@ function joinRoomPage(): string {
         <button type="submit" data-testid="join-room-submit">Join room</button>
       </form>
       <p class="inline-error" data-testid="join-room-error" hidden></p>
-      <section class="result-card" data-testid="join-room-waiting" hidden>
-        <h2>Waiting area</h2>
-        <div class="result-row"><span>Room key</span> <code data-testid="waiting-room-code">------</code></div>
-        <div class="result-row"><span>You joined as</span> <strong data-testid="waiting-player-name">-</strong></div>
-        <div class="result-row"><span>Players seated</span> <strong data-testid="waiting-player-count">-</strong></div>
-        <ul class="roster-list" data-testid="waiting-roster"></ul>
+      <a class="alt-link" href="/" data-testid="back-lobby-link">← Back to lobby</a>
+    `,
+    script
+  });
+}
+
+function roomPage(): string {
+  const script = `<script>
+(() => {
+  const apiBaseUrl = ${JSON.stringify(apiBaseUrl)};
+  const params = new URLSearchParams(window.location.search);
+  const roomCode = (params.get("roomCode") || "").trim();
+  const playerId = (params.get("playerId") || "").trim();
+  const displayName = (params.get("displayName") || "").trim();
+  const role = (params.get("role") || "player").trim();
+
+  const roomCodeValue = document.querySelector('[data-testid="room-code-value"]');
+  const roleValue = document.querySelector('[data-testid="room-role-value"]');
+  const playerValue = document.querySelector('[data-testid="room-player-value"]');
+  const playerCountValue = document.querySelector('[data-testid="room-player-count"]');
+  const eventValue = document.querySelector('[data-testid="room-last-event"]');
+  const rosterList = document.querySelector('[data-testid="room-live-roster"]');
+  const errorBox = document.querySelector('[data-testid="room-live-error"]');
+  const leaveButton = document.querySelector('[data-testid="leave-room-submit"]');
+
+  let stream = null;
+
+  const showError = (message) => {
+    if (!errorBox) {
+      return;
+    }
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+  };
+
+  const clearError = () => {
+    if (!errorBox) {
+      return;
+    }
+    errorBox.hidden = true;
+    errorBox.textContent = "";
+  };
+
+  const setEventMessage = (message) => {
+    if (eventValue) {
+      eventValue.textContent = message;
+    }
+  };
+
+  const renderRoster = (players) => {
+    if (!(rosterList instanceof HTMLElement)) {
+      return;
+    }
+
+    rosterList.innerHTML = "";
+
+    const normalizedPlayers =
+      Array.isArray(players) && players.length > 0
+        ? players
+            .filter((entry) => entry && typeof entry === "object")
+            .slice()
+            .sort((a, b) => {
+              const seatA = typeof a.seatIndex === "number" ? a.seatIndex : 999;
+              const seatB = typeof b.seatIndex === "number" ? b.seatIndex : 999;
+              return seatA - seatB;
+            })
+        : [];
+
+    for (const entry of normalizedPlayers) {
+      const seatIndex = typeof entry.seatIndex === "number" ? entry.seatIndex : -1;
+      const seatLabel = seatIndex >= 0 ? "Seat " + String(seatIndex + 1) : "Seat ?";
+      const name = typeof entry.displayName === "string" ? entry.displayName : "Unknown";
+      const hostSuffix = entry.isHost === true ? " (host)" : "";
+      const connectedSuffix = entry.isConnected === false ? " [left]" : "";
+
+      const item = document.createElement("li");
+      item.textContent = seatLabel + ": " + name + hostSuffix + connectedSuffix;
+      rosterList.appendChild(item);
+    }
+  };
+
+  if (!/^\\d{6}$/.test(roomCode)) {
+    showError("Room key is missing or invalid.");
+    return;
+  }
+
+  if (!playerId) {
+    showError("Player session is missing.");
+    return;
+  }
+
+  if (roomCodeValue) {
+    roomCodeValue.textContent = roomCode;
+  }
+  if (roleValue) {
+    roleValue.textContent = role === "host" ? "Host" : "Player";
+  }
+  if (playerValue) {
+    playerValue.textContent = displayName || "Unknown";
+  }
+
+  if (role === "host" && leaveButton instanceof HTMLButtonElement) {
+    leaveButton.hidden = true;
+  }
+
+  if (leaveButton instanceof HTMLButtonElement) {
+    leaveButton.addEventListener("click", async () => {
+      clearError();
+      leaveButton.disabled = true;
+      leaveButton.textContent = "Leaving...";
+
+      try {
+        const response = await fetch(apiBaseUrl + "/api/rooms/leave", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ roomCode, playerId })
+        });
+
+        let payload = {};
+        try {
+          payload = await response.json();
+        } catch {
+          payload = {};
+        }
+
+        if (!response.ok) {
+          const fallbackMessage = "Unable to leave room.";
+          const message =
+            payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
+          throw new Error(message);
+        }
+
+        if (payload && typeof payload.playerCount === "number" && playerCountValue) {
+          playerCountValue.textContent = String(payload.playerCount);
+        }
+
+        const players = payload && Array.isArray(payload.players) ? payload.players : [];
+        renderRoster(players);
+        setEventMessage("You left the room.");
+
+        if (stream) {
+          stream.close();
+          stream = null;
+        }
+
+        leaveButton.textContent = "Left room";
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unexpected leave-room error.";
+        showError(message);
+        leaveButton.disabled = false;
+        leaveButton.textContent = "Leave room";
+      }
+    });
+  }
+
+  clearError();
+
+  stream = new EventSource(apiBaseUrl + "/api/rooms/stream?roomCode=" + encodeURIComponent(roomCode));
+
+  stream.addEventListener("roster", (event) => {
+    try {
+      const payload = JSON.parse(event.data);
+
+      if (payload && typeof payload.playerCount === "number" && playerCountValue) {
+        playerCountValue.textContent = String(payload.playerCount);
+      }
+
+      const players = payload && Array.isArray(payload.players) ? payload.players : [];
+      renderRoster(players);
+
+      const changedName =
+        payload && typeof payload.changedDisplayName === "string" ? payload.changedDisplayName : "";
+      const eventType = payload && typeof payload.eventType === "string" ? payload.eventType : "sync";
+
+      if (eventType === "join" && changedName) {
+        setEventMessage(changedName + " joined the room.");
+      } else if (eventType === "leave" && changedName) {
+        setEventMessage(changedName + " left the room.");
+      } else {
+        setEventMessage("Roster synchronized.");
+      }
+
+      clearError();
+    } catch {
+      showError("Received invalid roster payload from server.");
+    }
+  });
+
+  stream.addEventListener("error", () => {
+    showError("Realtime connection interrupted. Waiting for reconnection...");
+  });
+})();
+</script>`;
+
+  return htmlLayout({
+    title: "Room Waiting Area",
+    route: "room",
+    subtitle: "Live synchronized roster for host and players.",
+    body: `
+      <section class="result-card" data-testid="room-live-card">
+        <h2>Room status</h2>
+        <div class="result-row"><span>Room key</span> <code data-testid="room-code-value">------</code></div>
+        <div class="result-row"><span>You are</span> <strong data-testid="room-player-value">-</strong></div>
+        <div class="result-row"><span>Role</span> <strong data-testid="room-role-value">-</strong></div>
+        <div class="result-row"><span>Players connected</span> <strong data-testid="room-player-count">-</strong></div>
+        <div class="result-row"><span>Last event</span> <strong data-testid="room-last-event">Waiting for sync...</strong></div>
+        <ul class="roster-list" data-testid="room-live-roster"></ul>
       </section>
+      <button class="ghost" type="button" data-testid="leave-room-submit">Leave room</button>
+      <p class="inline-error" data-testid="room-live-error" hidden></p>
       <a class="alt-link" href="/" data-testid="back-lobby-link">← Back to lobby</a>
     `,
     script
@@ -632,6 +794,9 @@ const server = createServer((req, res) => {
       break;
     case "/join-room":
       page = joinRoomPage();
+      break;
+    case "/room":
+      page = roomPage();
       break;
     default:
       statusCode = 404;

@@ -289,3 +289,66 @@ Next candidate features:
 
 Open risks/blockers:
 - UI e2e relied on chrome-devtools fallback because playwright-mcp and puppeteer-mcp are unavailable in this runtime.
+
+# Session 2026-02-19 23:58 CST
+Goal:
+- Implement F-005 live synchronized room roster with join/leave events and consistent host/non-host waiting-room snapshots.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 18e1a5a37f21142255baf4630c4f76b456309882
+- SESSION_SCOPE_PATHS:
+  - backend/src/dev-server.ts
+  - backend/src/room-store.ts
+  - backend/test/room-store.test.ts
+  - frontend/src/dev-preview.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added roster snapshot model with per-seat `isConnected` status and connected player-count calculation in room store.
+- Added room leave flow (`leaveRoom`) with explicit errors and seat-preserving disconnected state.
+- Added room stream endpoint `GET /api/rooms/stream?roomCode=...` using SSE and per-room subscriber tracking.
+- Broadcasted live roster events from backend on join and leave operations.
+- Added leave endpoint `POST /api/rooms/leave` and shared error/status mapping.
+- Reworked frontend waiting experience to unified `/room` view for both host and players.
+- Wired create/join flows to transition into `/room` with session params and live roster stream.
+- Added player leave action in `/room` for non-host clients and immediate UI reconciliation.
+- Extended backend tests for leave behavior, seat-order preservation, and seat reuse on reconnect-like joins.
+- Flipped only F-005.passes from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared tests passed; backend tests passed including new leave/seat-order tests; frontend tests passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: UI e2e tool fallback order attempted
+- key outputs: playwright-mcp unavailable in current runtime toolset; puppeteer-mcp unavailable in current runtime toolset; fallback to chrome-devtools-mcp executed
+- commands: chrome-devtools multi-client automation with backend (4174) + frontend (5173)
+- key outputs: host created room and entered `/room`; player joined same room from second page; host and player rendered identical roster snapshot (`Seat 1: Host Sync (host)`, `Seat 2: Player Sync`) with playerCount=2; player leave action updated both clients in near real-time to playerCount=1 with `Seat 2: Player Sync [left]`; host page displayed leave event text `Player Sync left the room.`
+- commands: chrome-devtools responsive check at 844x390 on `/room`
+- key outputs: roster panel and controls remained usable in compact landscape layout
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-005
+- key outputs: OK: only F-005.passes changed from false to true
+
+Files changed:
+- backend/src/dev-server.ts
+- backend/src/room-store.ts
+- backend/test/room-store.test.ts
+- frontend/src/dev-preview.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-006
+
+Open risks/blockers:
+- UI e2e relied on chrome-devtools fallback because playwright-mcp and puppeteer-mcp are unavailable in this runtime.

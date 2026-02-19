@@ -20,6 +20,12 @@ export type RoomJoinErrorCode =
   | "ROOM_NOT_FOUND"
   | "ROOM_FULL";
 
+export type RoomLeaveErrorCode =
+  | "ROOM_CODE_INVALID"
+  | "ROOM_NOT_FOUND"
+  | "PLAYER_NOT_FOUND"
+  | "HOST_LEAVE_NOT_ALLOWED";
+
 export class RoomCreationError extends Error {
   readonly code: RoomCreationErrorCode;
 
@@ -38,6 +44,29 @@ export class RoomJoinError extends Error {
   }
 }
 
+export class RoomLeaveError extends Error {
+  readonly code: RoomLeaveErrorCode;
+
+  constructor(code: RoomLeaveErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export interface RoomRosterPlayer {
+  playerId: string;
+  displayName: string;
+  seatIndex: number;
+  isHost: boolean;
+  isConnected: boolean;
+}
+
+export interface RoomRosterSnapshot {
+  roomCode: string;
+  playerCount: number;
+  players: RoomRosterPlayer[];
+}
+
 export interface RoomRecord {
   roomCode: string;
   hostPlayerId: string;
@@ -54,19 +83,17 @@ export interface CreateRoomResult {
   playerCount: number;
 }
 
-export interface JoinRoomResult {
-  roomCode: string;
+export interface JoinRoomResult extends RoomRosterSnapshot {
   joinedPlayerId: string;
   joinedDisplayName: string;
   role: "player";
   roomStatus: "waiting";
-  playerCount: number;
-  players: Array<{
-    playerId: string;
-    displayName: string;
-    seatIndex: number;
-    isHost: boolean;
-  }>;
+}
+
+export interface LeaveRoomResult extends RoomRosterSnapshot {
+  leftPlayerId: string;
+  leftDisplayName: string;
+  roomStatus: "waiting";
 }
 
 interface RoomStoreOptions {
@@ -79,6 +106,8 @@ interface RoomStoreOptions {
 export interface RoomStore {
   createRoom(hostDisplayName: string): CreateRoomResult;
   joinRoom(playerDisplayName: string, roomCode: string): JoinRoomResult;
+  leaveRoom(playerId: string, roomCode: string): LeaveRoomResult;
+  getRoster(roomCode: string): RoomRosterSnapshot;
   hasRoom(roomCode: string): boolean;
   getRoom(roomCode: string): RoomRecord | undefined;
   getRoomCount(): number;
@@ -124,10 +153,18 @@ function normalizeDisplayNameForJoin(rawDisplayName: string): string {
   }
 }
 
-function normalizeRoomCode(rawRoomCode: string): string {
+function normalizeRoomCodeForJoin(rawRoomCode: string): string {
   const roomCode = rawRoomCode.trim();
   if (!/^\d{6}$/.test(roomCode)) {
     throw new RoomJoinError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
+  }
+  return roomCode;
+}
+
+function normalizeRoomCodeForLeave(rawRoomCode: string): string {
+  const roomCode = rawRoomCode.trim();
+  if (!/^\d{6}$/.test(roomCode)) {
+    throw new RoomLeaveError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
   }
   return roomCode;
 }
@@ -139,6 +176,20 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
   const nowMs = options.nowMs ?? (() => Date.now());
 
   const roomsByCode = new Map<string, RoomRecord>();
+
+  function buildRosterSnapshot(room: RoomRecord): RoomRosterSnapshot {
+    return {
+      roomCode: room.roomCode,
+      playerCount: room.state.players.filter((player) => player.isConnected).length,
+      players: room.state.players.map((player) => ({
+        playerId: player.playerId,
+        displayName: player.displayName,
+        seatIndex: player.seatIndex,
+        isHost: player.playerId === room.hostPlayerId,
+        isConnected: player.isConnected
+      }))
+    };
+  }
 
   function allocateRoomCode(): string {
     for (let attempts = 0; attempts < ROOM_CODE_ATTEMPT_LIMIT; attempts += 1) {
@@ -180,55 +231,103 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       hostPlayerId,
       hostDisplayName: normalizedDisplayName,
       role: "host",
-      playerCount: record.state.players.length
+      playerCount: 1
     };
   }
 
   function joinRoom(playerDisplayName: string, roomCode: string): JoinRoomResult {
     const normalizedDisplayName = normalizeDisplayNameForJoin(playerDisplayName);
-    const normalizedRoomCode = normalizeRoomCode(roomCode);
+    const normalizedRoomCode = normalizeRoomCodeForJoin(roomCode);
 
     const room = roomsByCode.get(normalizedRoomCode);
     if (!room) {
       throw new RoomJoinError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
     }
 
-    if (room.state.players.length >= MAX_PLAYERS_PER_ROOM) {
+    const connectedCount = room.state.players.filter((player) => player.isConnected).length;
+    if (connectedCount >= MAX_PLAYERS_PER_ROOM) {
       throw new RoomJoinError("ROOM_FULL", "Room is full (max 9 players).");
     }
 
-    const seatIndex = room.state.players.length;
-    const joinedPlayerId = nextPlayerId();
+    let joinedPlayerId = "";
+    const reusableSeat = room.state.players.find((player) => !player.isConnected);
 
-    room.state.players.push({
-      playerId: joinedPlayerId,
-      displayName: normalizedDisplayName,
-      seatIndex,
-      chips: room.state.players[0]?.chips ?? 1000,
-      hasFolded: false,
-      isAllIn: false,
-      isConnected: true
-    });
+    if (reusableSeat) {
+      joinedPlayerId = nextPlayerId();
+      reusableSeat.playerId = joinedPlayerId;
+      reusableSeat.displayName = normalizedDisplayName;
+      reusableSeat.chips = room.state.players[0]?.chips ?? 1000;
+      reusableSeat.hasFolded = false;
+      reusableSeat.isAllIn = false;
+      reusableSeat.isConnected = true;
+    } else {
+      joinedPlayerId = nextPlayerId();
+      room.state.players.push({
+        playerId: joinedPlayerId,
+        displayName: normalizedDisplayName,
+        seatIndex: room.state.players.length,
+        chips: room.state.players[0]?.chips ?? 1000,
+        hasFolded: false,
+        isAllIn: false,
+        isConnected: true
+      });
+    }
 
+    const roster = buildRosterSnapshot(room);
     return {
-      roomCode: normalizedRoomCode,
+      ...roster,
       joinedPlayerId,
       joinedDisplayName: normalizedDisplayName,
       role: "player",
-      roomStatus: "waiting",
-      playerCount: room.state.players.length,
-      players: room.state.players.map((player) => ({
-        playerId: player.playerId,
-        displayName: player.displayName,
-        seatIndex: player.seatIndex,
-        isHost: player.playerId === room.hostPlayerId
-      }))
+      roomStatus: "waiting"
     };
+  }
+
+  function leaveRoom(playerId: string, roomCode: string): LeaveRoomResult {
+    const normalizedRoomCode = normalizeRoomCodeForLeave(roomCode);
+
+    const room = roomsByCode.get(normalizedRoomCode);
+    if (!room) {
+      throw new RoomLeaveError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    const player = room.state.players.find((entry) => entry.playerId === playerId && entry.isConnected);
+    if (!player) {
+      throw new RoomLeaveError("PLAYER_NOT_FOUND", "Player is not active in this room.");
+    }
+
+    if (player.playerId === room.hostPlayerId) {
+      throw new RoomLeaveError("HOST_LEAVE_NOT_ALLOWED", "Host cannot leave room in waiting state.");
+    }
+
+    player.isConnected = false;
+
+    const roster = buildRosterSnapshot(room);
+
+    return {
+      ...roster,
+      leftPlayerId: player.playerId,
+      leftDisplayName: player.displayName,
+      roomStatus: "waiting"
+    };
+  }
+
+  function getRoster(roomCode: string): RoomRosterSnapshot {
+    const normalizedRoomCode = normalizeRoomCodeForJoin(roomCode);
+    const room = roomsByCode.get(normalizedRoomCode);
+
+    if (!room) {
+      throw new RoomJoinError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    return buildRosterSnapshot(room);
   }
 
   return {
     createRoom,
     joinRoom,
+    leaveRoom,
+    getRoster,
     hasRoom(roomCode: string): boolean {
       return roomsByCode.has(roomCode);
     },
