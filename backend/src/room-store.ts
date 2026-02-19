@@ -127,6 +127,7 @@ export type RoomActionErrorCode =
   | "ROOM_NOT_FOUND"
   | "ACTOR_NOT_FOUND"
   | "ROOM_NOT_IN_HAND"
+  | "ACTION_SEQUENCE_INVALID"
   | "NOT_ACTOR_TURN"
   | "ACTION_NOT_ALLOWED"
   | "CHECK_NOT_ALLOWED"
@@ -351,6 +352,7 @@ export interface RoomRecord {
   dealerButtonSeatIndex: number | null;
   reconnectTokenByPlayerId: Map<string, string>;
   playerIdByReconnectToken: Map<string, string>;
+  lastAppliedActionSequenceByPlayerId: Map<string, number>;
 }
 
 export interface CreateRoomResult {
@@ -409,6 +411,8 @@ export interface PerformActionResult extends RoomRosterSnapshot {
   actionType: PlayerActionType;
   amountCommitted: number;
   totalContribution: number;
+  actionSequenceMarker: number | null;
+  actionSequenceStatus: "applied" | "replayed" | "stale";
 }
 
 export interface DisconnectPlayerResult extends RoomRosterSnapshot {
@@ -447,7 +451,8 @@ export interface RoomStore {
   performAction(
     actorPlayerId: string,
     roomCode: string,
-    action: PlayerActionInput
+    action: PlayerActionInput,
+    actionSequenceMarker?: number
   ): PerformActionResult;
   advanceHandPhase(
     actorPlayerId: string,
@@ -610,6 +615,16 @@ function normalizeRoomCodeForAction(rawRoomCode: string): string {
     throw new RoomActionError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
   }
   return roomCode;
+}
+
+function normalizeActionSequenceMarker(actionSequenceMarker: number): number {
+  if (!Number.isInteger(actionSequenceMarker) || actionSequenceMarker <= 0) {
+    throw new RoomActionError(
+      "ACTION_SEQUENCE_INVALID",
+      "actionSequence marker must be a positive integer when provided."
+    );
+  }
+  return actionSequenceMarker;
 }
 
 function isHandStreet(street: Street): street is HandStreet {
@@ -873,7 +888,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       handRuntime: null,
       dealerButtonSeatIndex: null,
       reconnectTokenByPlayerId: new Map<string, string>(),
-      playerIdByReconnectToken: new Map<string, string>()
+      playerIdByReconnectToken: new Map<string, string>(),
+      lastAppliedActionSequenceByPlayerId: new Map<string, number>()
     };
     const reconnectToken = issueReconnectToken(record);
     record.reconnectTokenByPlayerId.set(hostPlayerId, reconnectToken);
@@ -920,6 +936,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         room.playerIdByReconnectToken.delete(previousReconnectToken);
       }
       room.reconnectTokenByPlayerId.delete(previousPlayerId);
+      room.lastAppliedActionSequenceByPlayerId.delete(previousPlayerId);
 
       joinedPlayerId = nextPlayerId();
       reusableSeat.playerId = joinedPlayerId;
@@ -1793,7 +1810,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
   function performAction(
     actorPlayerId: string,
     roomCode: string,
-    action: PlayerActionInput
+    action: PlayerActionInput,
+    actionSequenceMarker?: number
   ): PerformActionResult {
     const normalizedRoomCode = normalizeRoomCodeForAction(roomCode);
     const room = roomsByCode.get(normalizedRoomCode);
@@ -1810,6 +1828,28 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     const actor = room.state.players.find((player) => player.playerId === actorPlayerId && player.isConnected);
     if (!actor) {
       throw new RoomActionError("ACTOR_NOT_FOUND", "Acting player is not active in this room.");
+    }
+
+    const normalizedActionSequenceMarker =
+      actionSequenceMarker === undefined
+        ? null
+        : normalizeActionSequenceMarker(actionSequenceMarker);
+    if (normalizedActionSequenceMarker !== null) {
+      const lastApplied = room.lastAppliedActionSequenceByPlayerId.get(actorPlayerId);
+      if (lastApplied !== undefined && normalizedActionSequenceMarker <= lastApplied) {
+        const roster = buildRosterSnapshot(room);
+        return {
+          ...roster,
+          actedByPlayerId: actor.playerId,
+          actedByDisplayName: actor.displayName,
+          actionType: action.type,
+          amountCommitted: 0,
+          totalContribution: runtime.currentBetByPlayerId.get(actorPlayerId) ?? 0,
+          actionSequenceMarker: normalizedActionSequenceMarker,
+          actionSequenceStatus:
+            normalizedActionSequenceMarker === lastApplied ? "replayed" : "stale"
+        };
+      }
     }
 
     if (room.state.actingPlayerId !== actorPlayerId) {
@@ -1986,6 +2026,9 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       room.state.actingPlayerId = selectNextPendingActionPlayer(room, runtime, actor.seatIndex);
     }
     recomputePotBreakdown(room, runtime);
+    if (normalizedActionSequenceMarker !== null) {
+      room.lastAppliedActionSequenceByPlayerId.set(actorPlayerId, normalizedActionSequenceMarker);
+    }
 
     const roster = buildRosterSnapshot(room);
 
@@ -1995,7 +2038,9 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       actedByDisplayName: actor.displayName,
       actionType: action.type,
       amountCommitted,
-      totalContribution
+      totalContribution,
+      actionSequenceMarker: normalizedActionSequenceMarker,
+      actionSequenceStatus: "applied"
     };
   }
 

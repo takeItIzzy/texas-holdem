@@ -195,6 +195,7 @@ function mapRoomErrorToStatus(
     INVALID_BET_AMOUNT: 400,
     INVALID_RAISE_AMOUNT: 400,
     INSUFFICIENT_CHIPS: 409,
+    ACTION_SEQUENCE_INVALID: 400,
     RECONNECT_TOKEN_INVALID: 400,
     DISPLAY_NAME_MISMATCH: 409,
     ROOM_CODE_EXHAUSTED: 503
@@ -576,11 +577,12 @@ const server = createServer(async (req, res) => {
         }
 
         if (url.pathname === "/api/rooms/action") {
-          const { actorPlayerId, roomCode, actionType, amount } = body as {
+          const { actorPlayerId, roomCode, actionType, amount, actionSequence } = body as {
             actorPlayerId?: unknown;
             roomCode?: unknown;
             actionType?: unknown;
             amount?: unknown;
+            actionSequence?: unknown;
           };
 
           if (typeof actorPlayerId !== "string") {
@@ -607,11 +609,16 @@ const server = createServer(async (req, res) => {
             action.amount = amount;
           }
 
-          const result = roomStore.performAction(actorPlayerId, roomCode, action);
+          if (actionSequence !== undefined && typeof actionSequence !== "number") {
+            sendJson(res, 400, { error: "actionSequence must be a number when provided." }, true);
+            return;
+          }
+
+          const result = roomStore.performAction(actorPlayerId, roomCode, action, actionSequence);
           sendJson(res, 200, result, true);
           publishRosterEvent({
             roomCode: result.roomCode,
-            eventType: "action",
+            eventType: result.actionSequenceStatus === "applied" ? "action" : "sync",
             changedPlayerId: result.actedByPlayerId,
             changedDisplayName: result.actedByDisplayName
           });

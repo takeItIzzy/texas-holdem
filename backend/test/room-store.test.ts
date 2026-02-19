@@ -235,6 +235,103 @@ test("performAction keeps big blind option open and advances to flop only after 
   ]);
 });
 
+test("performAction sequence markers ignore replayed and stale duplicates", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700024",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
+
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(started.actingPlayerId, created.hostPlayerId);
+
+  const hostCall = roomStore.performAction(
+    created.hostPlayerId,
+    created.roomCode,
+    { type: "call" },
+    1
+  );
+  assert.equal(hostCall.actionSequenceMarker, 1);
+  assert.equal(hostCall.actionSequenceStatus, "applied");
+  assert.equal(hostCall.pot, 50);
+  assert.equal(hostCall.actingPlayerId, p1.joinedPlayerId);
+
+  const hostReplay = roomStore.performAction(
+    created.hostPlayerId,
+    created.roomCode,
+    { type: "call" },
+    1
+  );
+  assert.equal(hostReplay.actionSequenceMarker, 1);
+  assert.equal(hostReplay.actionSequenceStatus, "replayed");
+  assert.equal(hostReplay.amountCommitted, 0);
+  assert.equal(hostReplay.pot, 50);
+  assert.equal(hostReplay.actingPlayerId, p1.joinedPlayerId);
+
+  assert.throws(
+    () => roomStore.performAction(created.hostPlayerId, created.roomCode, { type: "call" }, 2),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomActionError);
+      assert.equal(error.code, "NOT_ACTOR_TURN");
+      return true;
+    }
+  );
+
+  const p1Call = roomStore.performAction(p1.joinedPlayerId, created.roomCode, { type: "call" }, 2);
+  assert.equal(p1Call.actionSequenceStatus, "applied");
+  assert.equal(p1Call.actingPlayerId, p2.joinedPlayerId);
+  assert.equal(p1Call.pot, 60);
+
+  const p1Replay = roomStore.performAction(p1.joinedPlayerId, created.roomCode, { type: "call" }, 2);
+  assert.equal(p1Replay.actionSequenceStatus, "replayed");
+  assert.equal(p1Replay.amountCommitted, 0);
+  assert.equal(p1Replay.pot, 60);
+  assert.equal(p1Replay.actingPlayerId, p2.joinedPlayerId);
+
+  const p1Stale = roomStore.performAction(p1.joinedPlayerId, created.roomCode, { type: "call" }, 1);
+  assert.equal(p1Stale.actionSequenceStatus, "stale");
+  assert.equal(p1Stale.amountCommitted, 0);
+  assert.equal(p1Stale.pot, 60);
+  assert.equal(p1Stale.actingPlayerId, p2.joinedPlayerId);
+});
+
+test("performAction rejects invalid sequence marker values", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700025",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1"
+  });
+
+  const created = roomStore.createRoom("Host");
+  roomStore.joinRoom("P1", created.roomCode);
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+
+  assert.throws(
+    () => roomStore.performAction(created.hostPlayerId, created.roomCode, { type: "call" }, -1),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomActionError);
+      assert.equal(error.code, "ACTION_SEQUENCE_INVALID");
+      return true;
+    }
+  );
+
+  assert.throws(
+    () => roomStore.performAction(created.hostPlayerId, created.roomCode, { type: "call" }, 1.25),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomActionError);
+      assert.equal(error.code, "ACTION_SEQUENCE_INVALID");
+      return true;
+    }
+  );
+});
+
 test("performAction short-circuits directly to showdown when no further actions are possible", () => {
   const roomStore = createRoomStore({
     nextRoomCode: () => "700012",

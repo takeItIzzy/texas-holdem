@@ -1146,3 +1146,79 @@ Next candidate features:
 
 Open risks/blockers:
 - Runtime still requires escalated execution for local port bind in this sandboxed environment.
+
+# Session 2026-02-20 03:38 CST
+Goal:
+- Implement F-017 idempotent processing for duplicate/out-of-order client action messages.
+
+Current baseline check:
+- init.sh: pass (after sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: f2dedd2534f81810fe3b123cf09056927ca1e3f4
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - package.json
+  - scripts/e2e_f017_idempotency.mjs
+  - scripts/verify_f017.sh
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added action sequence-marker support to room-store action handling:
+  - optional `actionSequence` marker accepted by `performAction`,
+  - marker normalization and validation (`positive integer`),
+  - per-player last-applied sequence tracking in room state,
+  - duplicate marker returns idempotent `replayed` result without mutating state,
+  - stale lower marker returns `stale` result without mutating state,
+  - fresh marker continues normal authoritative action path.
+- Extended `PerformActionResult` with explicit sequence metadata:
+  - `actionSequenceMarker`,
+  - `actionSequenceStatus` (`applied|replayed|stale`).
+- Added API plumbing for sequence markers in `POST /api/rooms/action`:
+  - parses optional `actionSequence`,
+  - validates type at request boundary,
+  - maps `ACTION_SEQUENCE_INVALID` to HTTP 400,
+  - broadcasts canonical `sync` event for ignored replay/stale events and `action` for applied events.
+- Added backend regression tests for:
+  - replay/stale ignore behavior and unchanged canonical pot/turn state,
+  - invalid marker rejection.
+- Added reusable end-to-end API verification harness for F-017:
+  - `scripts/e2e_f017_idempotency.mjs`,
+  - `scripts/verify_f017.sh`,
+  - root script alias `npm run verify:f017`.
+- Flipped only `F-017.passes` from false to true.
+
+Verification evidence:
+- commands: npm run verify:f017
+- key outputs: initial sandbox run failed due backend bind EPERM; rerun with escalation passed (`F-017 verification passed`)
+- commands: npm run test
+- key outputs: shared/backend/frontend tests all passed; backend includes new F-017 sequence-marker replay/stale coverage
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-017
+- key outputs: OK: only F-017.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- package.json
+- scripts/e2e_f017_idempotency.mjs
+- scripts/verify_f017.sh
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-018
+
+Open risks/blockers:
+- Runtime requires escalated local port binding in this sandbox environment for server-backed e2e verification scripts.
