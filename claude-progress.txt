@@ -1355,3 +1355,60 @@ Next candidate features:
 
 Open risks/blockers:
 - Runtime still requires escalated local port binding in this sandbox environment for dev/e2e server startup.
+
+# Session 2026-02-20 04:16 CST
+Goal:
+- Implement F-020 deterministic local-start scripts and operator instructions for temporary party usage.
+
+Current baseline check:
+- init.sh: pass (with sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 5e4c8253ac6cf87d49a20676fba2beb565ba8077
+- SESSION_SCOPE_PATHS:
+  - README.md
+  - package.json
+  - scripts/verify_f020.sh
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added root runbook `README.md` with explicit host install/run/stop commands.
+- Documented LAN guest-join procedure and required host firewall ports (`5173/tcp`, `4174/tcp`).
+- Documented local-only operating model and non-deployment intent.
+- Added deterministic shell verification script `scripts/verify_f020.sh` that:
+  - validates runbook coverage markers,
+  - starts full local stack via `npm run dev`,
+  - verifies backend and frontend health endpoints,
+  - validates graceful stop behavior via SIGINT.
+- Added root script alias `npm run verify:f020`.
+- Flipped only `F-020.passes` from false to true.
+
+Verification evidence:
+- commands: npm run verify:f020
+- key outputs: first sandboxed run failed with `EPERM` bind on `0.0.0.0:5173`; rerun with escalation passed (`F-020 verification passed`)
+- commands: npm run test
+- key outputs: shared/backend/frontend test suites all passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-020
+- key outputs: OK: only F-020.passes changed from false to true
+
+Files changed:
+- README.md
+- package.json
+- scripts/verify_f020.sh
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-021
+
+Open risks/blockers:
+- Runtime still requires escalated local port binding in this sandbox environment for dev/e2e server startup checks.

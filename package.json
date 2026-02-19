@@ -18,6 +18,7 @@
     "verify:f001": "bash scripts/verify_f001.sh",
     "verify:f017": "bash scripts/verify_f017.sh",
     "verify:f024": "bash scripts/verify_f024.sh",
+    "verify:f020": "bash scripts/verify_f020.sh",
     "smoke:baseline": "bash scripts/smoke_baseline.sh",
     "init:check": "bash init.sh"
   }

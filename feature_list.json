@@ -474,7 +474,7 @@
       "tool": "shell-script",
       "status": "not-run"
     },
-    "passes": false,
+    "passes": true,
     "dependencies": [
       "F-001",
       "F-019"
