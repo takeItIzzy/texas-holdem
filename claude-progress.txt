@@ -1511,3 +1511,97 @@ Next candidate features:
 
 Open risks/blockers:
 - Required UI verification still cannot execute because all fallback UI tools are unavailable/unusable in this session. Per handoff rules, `F-021.passes` remains `false`.
+
+# Session 2026-02-20 04:49 CST
+Goal:
+- Retry F-021 UI end-to-end verification and complete pass flip if tooling recovered.
+
+Current baseline check:
+- init.sh: pass (with sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 0dd90f610f755ff4db8f13973d71d95b53fbd0cb
+- SESSION_SCOPE_PATHS:
+  - claude-progress.txt
+
+Work completed:
+- Reconstructed state from required artifacts and confirmed `F-021` remains highest-priority unfinished feature.
+- Re-ran baseline gate successfully.
+- Re-attempted required UI verification fallback sequence for `F-021` and performed another chrome-devtools transport recovery attempt.
+
+Verification evidence:
+- commands: UI e2e tool fallback order attempted
+- key outputs:
+  - playwright-mcp unavailable in current runtime toolset
+  - puppeteer-mcp unavailable in current runtime toolset
+  - chrome-devtools-mcp still unavailable (`Transport closed` on `list_pages`)
+- commands: recovery attempt for chrome-devtools transport
+- key outputs: executed `pkill -f "chrome-devtools-mcp"` and retried `chrome-devtools/list_pages`; transport remained closed
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-021 (remains blocked; passes not flipped)
+
+Open risks/blockers:
+- Required UI verification remains blocked because all fallback UI tools are unavailable/unusable in this session. Per handoff rules, `F-021.passes` remains `false`.
+
+# Session 2026-02-20 05:01 CST
+Goal:
+- Complete F-021 by executing required UI end-to-end verification in fallback order and flip `F-021.passes` only if verification succeeds.
+
+Current baseline check:
+- init.sh: pass (with sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 0dd90f67160a46bacc9358dbd7916827245717da
+- SESSION_SCOPE_PATHS:
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Reconstructed required artifacts and selected highest-priority unfinished feature `F-021`.
+- Re-ran baseline gate (`init.sh`) successfully before feature completion update.
+- Executed required UI verification fallback sequence for `F-021`; completed verification with `chrome-devtools-mcp`.
+- Flipped only `F-021.passes` from `false` to `true` in `feature_list.json`.
+
+Verification evidence:
+- commands: UI e2e tool fallback order attempted
+- key outputs:
+  - playwright-mcp unavailable in current runtime toolset
+  - puppeteer-mcp unavailable in current runtime toolset
+  - chrome-devtools-mcp succeeded with live multi-client flow against `http://127.0.0.1:5173`
+- commands: chrome-devtools-mcp UI flow (`F-021` acceptance)
+- key outputs:
+  - host created room and player joined (`roomCode=849307`)
+  - host started game; both clients transitioned to `room state: in-hand`
+  - table rendered street/pot/acting player/community section/hole cards/seat chip stacks on both clients
+  - action bar rendered one-handed controls: `fold/check/call/bet/raise/all-in`
+  - turn sync validated: non-acting player controls disabled with `Waiting for your turn.`
+  - after host `Call`, acting player switched to player client and control enablement switched accordingly (`Check` enabled, `Call` disabled at `To call: 0`)
+  - phone-width overflow check passed under viewport emulation `390x844` on in-hand screen (`docScrollWidth == clientWidth == 390`, no horizontal overflow)
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-021
+- key outputs: OK: only F-021.passes changed from false to true
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-022
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires escalation for baseline/dev server checks.

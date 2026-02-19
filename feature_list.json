@@ -499,7 +499,7 @@
       "tool": "playwright-mcp",
       "status": "not-run"
     },
-    "passes": false,
+    "passes": true,
     "dependencies": [
       "F-010",
       "F-011",
