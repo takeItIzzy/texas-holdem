@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "node --experimental-strip-types ./src/dev-server.ts",
-    "build": "node ../scripts/verify_module_loads.mjs src/index.ts src/contracts-consumer.ts && node ../scripts/ensure_files_exist.mjs src/dev-server.ts",
-    "test": "node --experimental-strip-types --test ./test/shared-contract-consumer.test.ts"
+    "build": "node ../scripts/verify_module_loads.mjs src/index.ts src/contracts-consumer.ts src/room-store.ts && node ../scripts/ensure_files_exist.mjs src/dev-server.ts",
+    "test": "node --experimental-strip-types --test ./test/*.test.ts"
   }
 }

@@ -15,6 +15,7 @@ const styles = `
   --muted: #5c6e64;
   --accent: #0e6b49;
   --accent-2: #e4f3ea;
+  --danger: #8d1d1d;
   --line: #d3e0d7;
   font-family: "Trebuchet MS", "Avenir Next", "Segoe UI", sans-serif;
 }
@@ -121,6 +122,9 @@ button,
   text-decoration: none;
   text-align: center;
 }
+button[disabled] {
+  opacity: 0.65;
+}
 .alt-link {
   margin-top: 0.7rem;
   display: inline-block;
@@ -132,6 +136,38 @@ button,
   margin-top: 0.8rem;
   font-size: 0.8rem;
   color: var(--muted);
+}
+.inline-error {
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.7rem;
+  border-radius: 0.7rem;
+  border: 1px solid #ecc8c8;
+  background: #fff0f0;
+  color: var(--danger);
+  font-size: 0.86rem;
+}
+.result-card {
+  margin-top: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  background: #ffffff;
+  padding: 0.75rem;
+}
+.result-card h2 {
+  margin: 0 0 0.55rem;
+  font-size: 1rem;
+}
+.result-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin-top: 0.35rem;
+  font-size: 0.9rem;
+}
+.result-row code {
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: 0.08em;
 }
 @media (min-width: 640px) {
   .panel {
@@ -166,6 +202,7 @@ function htmlLayout(opts: {
   route: RouteKey;
   subtitle: string;
   body: string;
+  script?: string;
 }): string {
   return `<!doctype html>
 <html lang="en">
@@ -189,6 +226,7 @@ function htmlLayout(opts: {
         </section>
       </section>
     </main>
+    ${opts.script ?? ""}
   </body>
 </html>`;
 }
@@ -220,20 +258,136 @@ function lobbyPage(): string {
 }
 
 function createRoomPage(): string {
+  const script = `<script>
+(() => {
+  const apiBaseUrl = ${JSON.stringify(apiBaseUrl)};
+  const form = document.querySelector('[data-testid="create-room-form"]');
+  if (!form) {
+    return;
+  }
+
+  const nameInput = document.querySelector('[data-testid="host-display-name"]');
+  const submitButton = document.querySelector('[data-testid="create-room-submit"]');
+  const errorBox = document.querySelector('[data-testid="create-room-error"]');
+  const resultCard = document.querySelector('[data-testid="create-room-result"]');
+  const roomCodeValue = document.querySelector('[data-testid="room-code-value"]');
+  const hostNameValue = document.querySelector('[data-testid="host-name-value"]');
+  const hostRoleValue = document.querySelector('[data-testid="host-role-value"]');
+
+  if (!(nameInput instanceof HTMLInputElement)) {
+    return;
+  }
+
+  const showError = (message) => {
+    if (!errorBox) {
+      return;
+    }
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+  };
+
+  const clearMessages = () => {
+    if (errorBox) {
+      errorBox.hidden = true;
+      errorBox.textContent = "";
+    }
+    if (resultCard) {
+      resultCard.hidden = true;
+    }
+  };
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    clearMessages();
+
+    const displayName = nameInput.value.trim();
+    if (!displayName) {
+      showError("Please enter a host display name.");
+      return;
+    }
+
+    if (submitButton instanceof HTMLButtonElement) {
+      submitButton.disabled = true;
+      submitButton.textContent = "Creating room...";
+    }
+
+    try {
+      const response = await fetch(apiBaseUrl + "/api/rooms", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ displayName })
+      });
+
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch {
+        payload = {};
+      }
+
+      if (!response.ok) {
+        const fallbackMessage = "Unable to create room right now.";
+        const message =
+          payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
+        throw new Error(message);
+      }
+
+      if (roomCodeValue) {
+        roomCodeValue.textContent =
+          payload && typeof payload.roomCode === "string" ? payload.roomCode : "------";
+      }
+      if (hostNameValue) {
+        hostNameValue.textContent =
+          payload && typeof payload.hostDisplayName === "string"
+            ? payload.hostDisplayName
+            : displayName;
+      }
+      if (hostRoleValue) {
+        hostRoleValue.textContent =
+          payload && payload.role === "host"
+            ? "Host (room owner: start game / dissolve room)"
+            : "Host";
+      }
+      if (resultCard) {
+        resultCard.hidden = false;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unexpected error while creating room.";
+      showError(message);
+    } finally {
+      if (submitButton instanceof HTMLButtonElement) {
+        submitButton.disabled = false;
+        submitButton.textContent = "Create room key";
+      }
+    }
+  });
+})();
+</script>`;
+
   return htmlLayout({
     title: "Create Room",
     route: "create-room",
-    subtitle: "Host entry shell. Six-digit key generation is implemented in the next feature.",
+    subtitle: "Host enters a name, backend allocates room state, and returns a six-digit key.",
     body: `
       <form aria-label="Create room form" data-testid="create-room-form">
         <label>
           Host display name
-          <input type="text" placeholder="e.g. Alex" maxlength="24" />
+          <input type="text" placeholder="e.g. Alex" maxlength="24" data-testid="host-display-name" />
         </label>
-        <button type="button">Create room key</button>
+        <button type="submit" data-testid="create-room-submit">Create room key</button>
       </form>
+      <p class="inline-error" data-testid="create-room-error" hidden></p>
+      <section class="result-card" data-testid="create-room-result" hidden>
+        <h2>Room created</h2>
+        <div class="result-row"><span>Room key</span> <code data-testid="room-code-value">------</code></div>
+        <div class="result-row"><span>Host</span> <strong data-testid="host-name-value">-</strong></div>
+        <div class="result-row"><span>Role</span> <strong data-testid="host-role-value">-</strong></div>
+      </section>
       <a class="alt-link" href="/" data-testid="back-lobby-link">← Back to lobby</a>
-    `
+    `,
+    script
   });
 }
 

@@ -168,3 +168,64 @@ Next candidate features:
 
 Open risks/blockers:
 - UI e2e relied on chrome-devtools fallback because playwright-mcp and puppeteer-mcp are not available in this runtime.
+
+# Session 2026-02-19 23:24 CST
+Goal:
+- Implement F-003 host create-room flow with unique six-digit room key generation and host privilege confirmation in UI.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 6c51c8ae7a348181e4016e495c685e99fcbf5f0c
+- SESSION_SCOPE_PATHS:
+  - backend/package.json
+  - backend/src/dev-server.ts
+  - backend/src/index.ts
+  - backend/src/room-store.ts
+  - backend/test/room-store.test.ts
+  - frontend/src/dev-preview.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added backend in-memory room store with deterministic constraints for display name validation and six-digit room-code allocation.
+- Added backend API endpoint `POST /api/rooms` with JSON parsing, validation errors, and CORS support for frontend preview origin.
+- Enforced six-digit room code uniqueness across active in-memory rooms and returned host role metadata in create-room response.
+- Updated frontend `/create-room` flow to submit host name to backend, display created room key, host name, and host-owner privileges.
+- Added backend tests for collision handling and validation edge cases in room creation.
+- Flipped only F-003.passes from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared tests passed; backend tests passed including room-store uniqueness/validation; frontend tests passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: UI e2e tool fallback order attempted
+- key outputs: playwright-mcp unavailable in current runtime toolset; puppeteer-mcp unavailable in current runtime toolset; fallback to chrome-devtools-mcp executed
+- commands: chrome-devtools automation with backend (4174) + frontend (5173)
+- key outputs: lobby -> create-room navigation worked on mobile viewport; host name submitted; backend returned six-digit room key; UI displayed host role text "Host (room owner: start game / dissolve room)"; second create-room submission produced a different six-digit key, confirming active-room non-collision behavior in user flow
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-003
+- key outputs: OK: only F-003.passes changed from false to true
+
+Files changed:
+- backend/package.json
+- backend/src/dev-server.ts
+- backend/src/index.ts
+- backend/src/room-store.ts
+- backend/test/room-store.test.ts
+- frontend/src/dev-preview.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-004
+
+Open risks/blockers:
+- UI e2e again relied on chrome-devtools fallback because playwright-mcp and puppeteer-mcp are unavailable in this runtime.
