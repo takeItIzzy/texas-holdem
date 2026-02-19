@@ -413,3 +413,58 @@ Next candidate features:
 
 Open risks/blockers:
 - UI e2e relied on chrome-devtools fallback because playwright-mcp and puppeteer-mcp are unavailable in this runtime.
+
+# Session 2026-02-20 00:20 CST
+Goal:
+- Implement F-007 server-side hand state machine with deterministic street progression and out-of-order transition protection.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 0a402b70f3cb9a9b3a41f4dfe28d3a1928d5b1d6
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added deterministic hand street sequence in backend room store: `preflop -> flop -> turn -> river -> showdown -> complete`.
+- Added host-only `advanceHandPhase` operation that requires client-supplied `expectedCurrentStreet`.
+- Added explicit hand-state error model to reject invalid/duplicate/out-of-order transitions.
+- Updated `startGame` to initialize active hand state (`handNumber`, `street=preflop`, acting player, per-hand resets).
+- Extended room roster snapshots to expose `handNumber`, `street`, `actingPlayerId`, and `expectedNextActions` for all clients.
+- Added backend endpoint `POST /api/rooms/advance-phase` and SSE broadcast event type `phase`.
+- Added integration tests for legal phase progression, expected-next-action exposure, and out-of-order/duplicate rejection semantics.
+- Flipped only F-007.passes from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend tests passed; backend includes new hand-phase progression + out-of-order rejection tests
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: API e2e on backend `127.0.0.1:4174` (create room -> join -> start -> advance phase -> replay stale advance)
+- key outputs: `start_street=preflop`; `advance_street=flop`; stale repeat returned `out_of_order_status=409` and `out_of_order_code=HAND_PHASE_OUT_OF_ORDER`; SSE stream `eventType=phase` contained `street=flop` and `expectedNextActions=["collect_flop_actions","advance_to_turn"]`
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-007
+- key outputs: OK: only F-007.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-008
+
+Open risks/blockers:
+- UI e2e tool fallback order not required for this feature because F-007 verification is integration-automation (`node-test`) plus API-level end-to-end sequence.

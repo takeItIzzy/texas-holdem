@@ -1,6 +1,10 @@
 import { randomInt, randomUUID } from "node:crypto";
 
-import { createEmptyRoomState, type RoomStateSnapshot } from "../../shared/src/contracts.ts";
+import {
+  createEmptyRoomState,
+  type RoomStateSnapshot,
+  type Street
+} from "../../shared/src/contracts.ts";
 
 const ROOM_CODE_MIN = 0;
 const ROOM_CODE_MAX_EXCLUSIVE = 1_000_000;
@@ -8,8 +12,25 @@ const ROOM_CODE_ATTEMPT_LIMIT = 1_000;
 const DISPLAY_NAME_MAX_LENGTH = 24;
 const MAX_PLAYERS_PER_ROOM = 9;
 const MIN_PLAYERS_TO_START = 2;
+const HAND_STREET_SEQUENCE = ["preflop", "flop", "turn", "river", "showdown", "complete"] as const;
+
+type HandStreet = (typeof HAND_STREET_SEQUENCE)[number];
 
 export type RoomStatus = "waiting" | "in-hand" | "dissolved";
+
+export type HandExpectedAction =
+  | "start_game"
+  | "collect_preflop_actions"
+  | "advance_to_flop"
+  | "collect_flop_actions"
+  | "advance_to_turn"
+  | "collect_turn_actions"
+  | "advance_to_river"
+  | "collect_river_actions"
+  | "advance_to_showdown"
+  | "resolve_showdown"
+  | "complete_hand"
+  | "start_next_hand";
 
 export type RoomCreationErrorCode =
   | "DISPLAY_NAME_REQUIRED"
@@ -38,6 +59,16 @@ export type RoomHostControlErrorCode =
   | "HOST_ONLY_ACTION"
   | "INVALID_PLAYER_COUNT_TO_START"
   | "ROOM_NOT_WAITING";
+
+export type RoomHandStateErrorCode =
+  | "ROOM_CODE_INVALID"
+  | "ROOM_NOT_FOUND"
+  | "ACTOR_NOT_FOUND"
+  | "HOST_ONLY_ACTION"
+  | "ROOM_NOT_IN_HAND"
+  | "EXPECTED_STREET_INVALID"
+  | "HAND_PHASE_OUT_OF_ORDER"
+  | "HAND_ALREADY_COMPLETE";
 
 export class RoomCreationError extends Error {
   readonly code: RoomCreationErrorCode;
@@ -75,6 +106,15 @@ export class RoomHostControlError extends Error {
   }
 }
 
+export class RoomHandStateError extends Error {
+  readonly code: RoomHandStateErrorCode;
+
+  constructor(code: RoomHandStateErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 export interface RoomRosterPlayer {
   playerId: string;
   displayName: string;
@@ -86,6 +126,10 @@ export interface RoomRosterPlayer {
 export interface RoomRosterSnapshot {
   roomCode: string;
   roomStatus: RoomStatus;
+  handNumber: number;
+  street: Street;
+  actingPlayerId: string | null;
+  expectedNextActions: HandExpectedAction[];
   playerCount: number;
   players: RoomRosterPlayer[];
 }
@@ -128,6 +172,12 @@ export interface DissolveRoomResult extends RoomRosterSnapshot {
   dissolvedByDisplayName: string;
 }
 
+export interface AdvanceHandPhaseResult extends RoomRosterSnapshot {
+  advancedByPlayerId: string;
+  advancedByDisplayName: string;
+  previousStreet: HandStreet;
+}
+
 interface RoomStoreOptions {
   nextRoomCode?: () => string;
   nowMs?: () => number;
@@ -140,12 +190,26 @@ export interface RoomStore {
   joinRoom(playerDisplayName: string, roomCode: string): JoinRoomResult;
   leaveRoom(playerId: string, roomCode: string): LeaveRoomResult;
   startGame(actorPlayerId: string, roomCode: string): StartGameResult;
+  advanceHandPhase(
+    actorPlayerId: string,
+    roomCode: string,
+    expectedCurrentStreet: string
+  ): AdvanceHandPhaseResult;
   dissolveRoom(actorPlayerId: string, roomCode: string): DissolveRoomResult;
   getRoster(roomCode: string): RoomRosterSnapshot;
   hasRoom(roomCode: string): boolean;
   getRoom(roomCode: string): RoomRecord | undefined;
   getRoomCount(): number;
 }
+
+const NEXT_STREET_BY_CURRENT: Record<HandStreet, HandStreet | null> = {
+  preflop: "flop",
+  flop: "turn",
+  turn: "river",
+  river: "showdown",
+  showdown: "complete",
+  complete: null
+};
 
 function defaultRoomCodeGenerator(): string {
   return String(randomInt(ROOM_CODE_MIN, ROOM_CODE_MAX_EXCLUSIVE)).padStart(6, "0");
@@ -211,6 +275,55 @@ function normalizeRoomCodeForHostAction(rawRoomCode: string): string {
   return roomCode;
 }
 
+function normalizeRoomCodeForHandAction(rawRoomCode: string): string {
+  const roomCode = rawRoomCode.trim();
+  if (!/^\d{6}$/.test(roomCode)) {
+    throw new RoomHandStateError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
+  }
+  return roomCode;
+}
+
+function isHandStreet(street: Street): street is HandStreet {
+  return HAND_STREET_SEQUENCE.includes(street as HandStreet);
+}
+
+function normalizeExpectedStreet(rawStreet: string): HandStreet {
+  const street = rawStreet.trim() as Street;
+  if (!isHandStreet(street)) {
+    throw new RoomHandStateError(
+      "EXPECTED_STREET_INVALID",
+      "expectedCurrentStreet must be one of preflop/flop/turn/river/showdown/complete."
+    );
+  }
+
+  return street;
+}
+
+function getExpectedNextActions(street: Street, roomStatus: RoomStatus): HandExpectedAction[] {
+  if (roomStatus === "dissolved") {
+    return [];
+  }
+
+  switch (street) {
+    case "lobby":
+      return ["start_game"];
+    case "preflop":
+      return ["collect_preflop_actions", "advance_to_flop"];
+    case "flop":
+      return ["collect_flop_actions", "advance_to_turn"];
+    case "turn":
+      return ["collect_turn_actions", "advance_to_river"];
+    case "river":
+      return ["collect_river_actions", "advance_to_showdown"];
+    case "showdown":
+      return ["resolve_showdown", "complete_hand"];
+    case "complete":
+      return ["start_next_hand"];
+    default:
+      return [];
+  }
+}
+
 export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
   const nextRoomCode = options.nextRoomCode ?? defaultRoomCodeGenerator;
   const nextHostPlayerId = options.nextHostPlayerId ?? defaultHostIdGenerator;
@@ -223,6 +336,10 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     return {
       roomCode: room.roomCode,
       roomStatus: room.status,
+      handNumber: room.state.handNumber,
+      street: room.state.street,
+      actingPlayerId: room.state.actingPlayerId,
+      expectedNextActions: getExpectedNextActions(room.state.street, room.status),
       playerCount: room.state.players.filter((player) => player.isConnected).length,
       players: room.state.players.map((player) => ({
         playerId: player.playerId,
@@ -362,6 +479,15 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     };
   }
 
+  function selectActingPlayerId(room: RoomRecord): string | null {
+    const connected = room.state.players
+      .filter((player) => player.isConnected)
+      .slice()
+      .sort((left, right) => left.seatIndex - right.seatIndex);
+
+    return connected[0]?.playerId ?? null;
+  }
+
   function startGame(actorPlayerId: string, roomCode: string): StartGameResult {
     const normalizedRoomCode = normalizeRoomCodeForHostAction(roomCode);
     const room = roomsByCode.get(normalizedRoomCode);
@@ -392,6 +518,16 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     }
 
     room.status = "in-hand";
+    room.state.handNumber += 1;
+    room.state.street = "preflop";
+    room.state.pot = 0;
+    room.state.highestBet = 0;
+    room.state.communityCards = [];
+    for (const player of room.state.players) {
+      player.hasFolded = false;
+      player.isAllIn = false;
+    }
+    room.state.actingPlayerId = selectActingPlayerId(room);
 
     const roster = buildRosterSnapshot(room);
 
@@ -399,6 +535,66 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       ...roster,
       startedByPlayerId: actor.playerId,
       startedByDisplayName: actor.displayName
+    };
+  }
+
+  function advanceHandPhase(
+    actorPlayerId: string,
+    roomCode: string,
+    expectedCurrentStreet: string
+  ): AdvanceHandPhaseResult {
+    const normalizedRoomCode = normalizeRoomCodeForHandAction(roomCode);
+    const expectedStreet = normalizeExpectedStreet(expectedCurrentStreet);
+    const room = roomsByCode.get(normalizedRoomCode);
+
+    if (!room) {
+      throw new RoomHandStateError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    const actor = room.state.players.find((player) => player.playerId === actorPlayerId && player.isConnected);
+    if (!actor) {
+      throw new RoomHandStateError("ACTOR_NOT_FOUND", "Acting player is not active in this room.");
+    }
+
+    if (actor.playerId !== room.hostPlayerId) {
+      throw new RoomHandStateError("HOST_ONLY_ACTION", "Only host may advance hand phase.");
+    }
+
+    if (room.status !== "in-hand") {
+      throw new RoomHandStateError("ROOM_NOT_IN_HAND", "Room is not currently running an active hand.");
+    }
+
+    const currentStreet = room.state.street;
+    if (!isHandStreet(currentStreet)) {
+      throw new RoomHandStateError(
+        "HAND_PHASE_OUT_OF_ORDER",
+        `Current room street ${currentStreet} is not in active-hand sequence.`
+      );
+    }
+
+    if (currentStreet !== expectedStreet) {
+      throw new RoomHandStateError(
+        "HAND_PHASE_OUT_OF_ORDER",
+        `Expected ${expectedStreet} but current street is ${currentStreet}.`
+      );
+    }
+
+    const nextStreet = NEXT_STREET_BY_CURRENT[currentStreet];
+    if (!nextStreet) {
+      throw new RoomHandStateError("HAND_ALREADY_COMPLETE", "Hand is already complete.");
+    }
+
+    room.state.street = nextStreet;
+    room.state.actingPlayerId =
+      nextStreet === "showdown" || nextStreet === "complete" ? null : selectActingPlayerId(room);
+
+    const roster = buildRosterSnapshot(room);
+
+    return {
+      ...roster,
+      advancedByPlayerId: actor.playerId,
+      advancedByDisplayName: actor.displayName,
+      previousStreet: currentStreet
     };
   }
 
@@ -451,6 +647,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     joinRoom,
     leaveRoom,
     startGame,
+    advanceHandPhase,
     dissolveRoom,
     getRoster,
     hasRoom(roomCode: string): boolean {

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   RoomCreationError,
+  RoomHandStateError,
   RoomHostControlError,
   RoomJoinError,
   RoomLeaveError,
@@ -93,6 +94,9 @@ test("join admits valid player and returns waiting-room snapshot", () => {
   assert.equal(joined.roomCode, "456789");
   assert.equal(joined.joinedDisplayName, "Player A");
   assert.equal(joined.roomStatus, "waiting");
+  assert.equal(joined.street, "lobby");
+  assert.equal(joined.actingPlayerId, null);
+  assert.deepEqual(joined.expectedNextActions, ["start_game"]);
   assert.equal(joined.playerCount, 2);
   assert.equal(joined.players.length, 2);
   assert.deepEqual(joined.players.map((player) => player.displayName), ["Host", "Player A"]);
@@ -203,6 +207,10 @@ test("start game is host-only and requires between 2 and 9 connected players", (
 
   const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
   assert.equal(started.roomStatus, "in-hand");
+  assert.equal(started.handNumber, 1);
+  assert.equal(started.street, "preflop");
+  assert.equal(started.actingPlayerId, created.hostPlayerId);
+  assert.deepEqual(started.expectedNextActions, ["collect_preflop_actions", "advance_to_flop"]);
   assert.equal(started.playerCount, 2);
   assert.equal(started.startedByDisplayName, "Host");
 
@@ -211,6 +219,120 @@ test("start game is host-only and requires between 2 and 9 connected players", (
     assert.equal(error.code, "ROOM_NOT_JOINABLE");
     return true;
   });
+});
+
+test("advance hand phase follows deterministic order and publishes next expected actions", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700005",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  roomStore.joinRoom("P1", created.roomCode);
+  roomStore.joinRoom("P2", created.roomCode);
+
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+
+  const flop = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop");
+  assert.equal(flop.previousStreet, "preflop");
+  assert.equal(flop.street, "flop");
+  assert.deepEqual(flop.expectedNextActions, ["collect_flop_actions", "advance_to_turn"]);
+
+  const turn = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "flop");
+  assert.equal(turn.previousStreet, "flop");
+  assert.equal(turn.street, "turn");
+  assert.deepEqual(turn.expectedNextActions, ["collect_turn_actions", "advance_to_river"]);
+
+  const river = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "turn");
+  assert.equal(river.previousStreet, "turn");
+  assert.equal(river.street, "river");
+  assert.deepEqual(river.expectedNextActions, ["collect_river_actions", "advance_to_showdown"]);
+
+  const showdown = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river");
+  assert.equal(showdown.previousStreet, "river");
+  assert.equal(showdown.street, "showdown");
+  assert.equal(showdown.actingPlayerId, null);
+  assert.deepEqual(showdown.expectedNextActions, ["resolve_showdown", "complete_hand"]);
+
+  const complete = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "showdown");
+  assert.equal(complete.previousStreet, "showdown");
+  assert.equal(complete.street, "complete");
+  assert.equal(complete.actingPlayerId, null);
+  assert.deepEqual(complete.expectedNextActions, ["start_next_hand"]);
+
+  const roster = roomStore.getRoster(created.roomCode);
+  assert.equal(roster.street, "complete");
+  assert.deepEqual(roster.expectedNextActions, ["start_next_hand"]);
+});
+
+test("advance hand phase rejects duplicate and out-of-order transitions", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700006",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop");
+
+  assert.throws(
+    () => roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "lobby"),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomHandStateError);
+      assert.equal(error.code, "EXPECTED_STREET_INVALID");
+      return true;
+    }
+  );
+
+  assert.throws(
+    () => roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop"),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomHandStateError);
+      assert.equal(error.code, "HAND_PHASE_OUT_OF_ORDER");
+      return true;
+    }
+  );
+
+  assert.throws(
+    () => roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river"),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomHandStateError);
+      assert.equal(error.code, "HAND_PHASE_OUT_OF_ORDER");
+      return true;
+    }
+  );
+
+  assert.throws(
+    () => roomStore.advanceHandPhase(joined.joinedPlayerId, created.roomCode, "flop"),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomHandStateError);
+      assert.equal(error.code, "HOST_ONLY_ACTION");
+      return true;
+    }
+  );
+
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "flop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "turn");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "showdown");
+
+  assert.throws(
+    () => roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "complete"),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomHandStateError);
+      assert.equal(error.code, "HAND_ALREADY_COMPLETE");
+      return true;
+    }
+  );
 });
 
 test("host can dissolve room and disconnect remaining players", () => {

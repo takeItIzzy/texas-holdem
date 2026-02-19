@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { BACKEND_BROADCAST_EVENTS } from "./contracts-consumer.ts";
 import {
   RoomCreationError,
+  RoomHandStateError,
   RoomHostControlError,
   RoomJoinError,
   RoomLeaveError,
@@ -44,7 +45,7 @@ function sendSseEvent(res: ServerResponse, eventName: string, payload: Record<st
 
 function publishRosterEvent(params: {
   roomCode: string;
-  eventType: "sync" | "join" | "leave" | "start";
+  eventType: "sync" | "join" | "leave" | "start" | "phase";
   changedPlayerId?: string;
   changedDisplayName?: string;
 }): void {
@@ -118,7 +119,12 @@ function removeSubscriber(roomCode: string, res: ServerResponse): void {
 }
 
 function mapRoomErrorToStatus(
-  error: RoomCreationError | RoomJoinError | RoomLeaveError | RoomHostControlError
+  error:
+    | RoomCreationError
+    | RoomJoinError
+    | RoomLeaveError
+    | RoomHostControlError
+    | RoomHandStateError
 ): number {
   const statusByCode: Record<string, number> = {
     DISPLAY_NAME_REQUIRED: 400,
@@ -130,9 +136,13 @@ function mapRoomErrorToStatus(
     ROOM_FULL: 409,
     ROOM_NOT_JOINABLE: 409,
     ROOM_NOT_WAITING: 409,
+    ROOM_NOT_IN_HAND: 409,
     HOST_LEAVE_NOT_ALLOWED: 409,
     INVALID_PLAYER_COUNT_TO_START: 409,
     HOST_ONLY_ACTION: 403,
+    EXPECTED_STREET_INVALID: 400,
+    HAND_PHASE_OUT_OF_ORDER: 409,
+    HAND_ALREADY_COMPLETE: 409,
     ROOM_CODE_EXHAUSTED: 503
   };
 
@@ -253,6 +263,7 @@ const server = createServer(async (req, res) => {
         "/api/rooms/join",
         "/api/rooms/leave",
         "/api/rooms/start",
+        "/api/rooms/advance-phase",
         "/api/rooms/dissolve"
       ].includes(url.pathname)
     ) {
@@ -356,6 +367,39 @@ const server = createServer(async (req, res) => {
           return;
         }
 
+        if (url.pathname === "/api/rooms/advance-phase") {
+          const { actorPlayerId, roomCode, expectedCurrentStreet } = body as {
+            actorPlayerId?: unknown;
+            roomCode?: unknown;
+            expectedCurrentStreet?: unknown;
+          };
+
+          if (typeof actorPlayerId !== "string") {
+            sendJson(res, 400, { error: "actorPlayerId must be a string." }, true);
+            return;
+          }
+
+          if (typeof roomCode !== "string") {
+            sendJson(res, 400, { error: "roomCode must be a string." }, true);
+            return;
+          }
+
+          if (typeof expectedCurrentStreet !== "string") {
+            sendJson(res, 400, { error: "expectedCurrentStreet must be a string." }, true);
+            return;
+          }
+
+          const result = roomStore.advanceHandPhase(actorPlayerId, roomCode, expectedCurrentStreet);
+          sendJson(res, 200, result, true);
+          publishRosterEvent({
+            roomCode: result.roomCode,
+            eventType: "phase",
+            changedPlayerId: result.advancedByPlayerId,
+            changedDisplayName: result.advancedByDisplayName
+          });
+          return;
+        }
+
         const { actorPlayerId, roomCode } = body as {
           actorPlayerId?: unknown;
           roomCode?: unknown;
@@ -387,7 +431,8 @@ const server = createServer(async (req, res) => {
           error instanceof RoomCreationError ||
           error instanceof RoomJoinError ||
           error instanceof RoomLeaveError ||
-          error instanceof RoomHostControlError
+          error instanceof RoomHostControlError ||
+          error instanceof RoomHandStateError
         ) {
           sendJson(
             res,
