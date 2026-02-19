@@ -490,12 +490,122 @@ ${renderApiBaseScript()}
     return;
   }
 
-  const showError = (message) => {
+  const SAFE_ERROR_MESSAGE_BY_CODE = {
+    ROOM_NOT_FOUND: "Room is unavailable. Ask host to create a new room key.",
+    ROOM_NOT_JOINABLE: "Room is no longer accepting joins.",
+    ROOM_NOT_WAITING: "This action is only available before the hand starts.",
+    ROOM_NOT_IN_HAND: "This action is only available during an active hand.",
+    HOST_ONLY_ACTION: "Only the host can perform this action.",
+    NOT_ACTOR_TURN: "Wait for your turn before acting.",
+    ACTION_NOT_ALLOWED: "This action is not allowed right now.",
+    CHECK_NOT_ALLOWED: "Check is not available in this state.",
+    CALL_NOT_ALLOWED: "Call is not available in this state.",
+    INVALID_BET_AMOUNT: "Bet amount is invalid for the current state.",
+    INVALID_RAISE_AMOUNT: "Raise amount is invalid for the current state.",
+    INSUFFICIENT_CHIPS: "Insufficient chips for this action.",
+    BLIND_VALUE_INVALID: "Blind values must be valid positive integers with small blind <= big blind.",
+    ACTION_SEQUENCE_INVALID: "Action sequence is out of sync. Reload the room and retry.",
+    RECONNECT_TOKEN_INVALID: "Session expired. Rejoin the room from lobby.",
+    DISPLAY_NAME_MISMATCH: "Reconnect name mismatch. Use the original session name.",
+    ROOM_REQUEST_FAILED: "Server request failed. Retry in a moment.",
+    API_ROUTE_NOT_FOUND: "API route is unavailable in this local build.",
+    REQUEST_JSON_INVALID: "Request payload is invalid JSON.",
+    REQUEST_BODY_TOO_LARGE: "Request payload is too large.",
+    JOIN_RATE_LIMITED: "Too many invalid join attempts. Wait briefly and retry.",
+    STREAM_INTERRUPTED: "Realtime connection interrupted. Waiting for reconnection..."
+  };
+
+  const getPayloadErrorCode = (payload) => {
+    if (payload && typeof payload === "object" && typeof payload.code === "string") {
+      return payload.code;
+    }
+    return null;
+  };
+
+  const buildSafeServerError = (payload, fallbackMessage) => {
+    const errorCode = getPayloadErrorCode(payload);
+    const safeMessage =
+      errorCode && typeof SAFE_ERROR_MESSAGE_BY_CODE[errorCode] === "string"
+        ? SAFE_ERROR_MESSAGE_BY_CODE[errorCode]
+        : fallbackMessage;
+    const wrapped = new Error(safeMessage);
+    if (errorCode) {
+      wrapped.code = errorCode;
+    }
+    return wrapped;
+  };
+
+  const readErrorCode = (error) => {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      typeof error.code === "string"
+    ) {
+      return error.code;
+    }
+    return null;
+  };
+
+  const renderHostDiagnostics = () => {
+    if (
+      !(hostDiagnosticsCard instanceof HTMLElement) ||
+      !(hostDiagnosticsList instanceof HTMLElement) ||
+      !(hostDiagnosticsEmpty instanceof HTMLElement)
+    ) {
+      return;
+    }
+
+    hostDiagnosticsCard.hidden = activeRole !== "host";
+    if (activeRole !== "host") {
+      return;
+    }
+
+    hostDiagnosticsList.innerHTML = "";
+    if (hostDiagnostics.length === 0) {
+      hostDiagnosticsEmpty.hidden = false;
+      hostDiagnosticsEmpty.textContent = "No runtime errors captured for this host session.";
+      return;
+    }
+
+    hostDiagnosticsEmpty.hidden = true;
+
+    for (const entry of hostDiagnostics) {
+      const item = document.createElement("li");
+      const codePrefix = entry.code ? "[" + entry.code + "] " : "";
+      item.textContent = entry.ts + " • " + entry.category + " • " + codePrefix + entry.message;
+      hostDiagnosticsList.appendChild(item);
+    }
+  };
+
+  const recordHostDiagnostic = (category, message, code = null) => {
+    if (activeRole !== "host") {
+      return;
+    }
+
+    const now = new Date();
+    hostDiagnostics.unshift({
+      ts: now.toLocaleTimeString(),
+      category,
+      message,
+      code
+    });
+    while (hostDiagnostics.length > HOST_DIAGNOSTIC_LIMIT) {
+      hostDiagnostics.pop();
+    }
+    renderHostDiagnostics();
+  };
+
+  const showError = (message, options = {}) => {
     if (!errorBox) {
       return;
     }
     errorBox.textContent = message;
     errorBox.hidden = false;
+    const category =
+      options && typeof options.category === "string" ? options.category : "runtime";
+    const code = options && typeof options.code === "string" ? options.code : null;
+    recordHostDiagnostic(category, message, code);
   };
 
   form.addEventListener("submit", async (event) => {
@@ -801,6 +911,9 @@ ${renderApiBaseScript()}
   const raiseButton = document.querySelector('[data-testid="action-raise"]');
   const allInButton = document.querySelector('[data-testid="action-all-in"]');
   const errorBox = document.querySelector('[data-testid="room-live-error"]');
+  const hostDiagnosticsCard = document.querySelector('[data-testid="host-diagnostics-card"]');
+  const hostDiagnosticsList = document.querySelector('[data-testid="host-diagnostics-list"]');
+  const hostDiagnosticsEmpty = document.querySelector('[data-testid="host-diagnostics-empty"]');
   const startButton = document.querySelector('[data-testid="start-game-submit"]');
   const dissolveButton = document.querySelector('[data-testid="dissolve-room-submit"]');
   const leaveButton = document.querySelector('[data-testid="leave-room-submit"]');
@@ -813,6 +926,8 @@ ${renderApiBaseScript()}
   let blindInputsDirty = false;
   let latestRoster = null;
   let latestHandView = null;
+  const HOST_DIAGNOSTIC_LIMIT = 10;
+  const hostDiagnostics = [];
 
   const showError = (message) => {
     if (!errorBox) {
@@ -912,6 +1027,10 @@ ${renderApiBaseScript()}
     if (blindConfigCard instanceof HTMLElement) {
       blindConfigCard.hidden = activeRole !== "host";
     }
+    if (hostDiagnosticsCard instanceof HTMLElement) {
+      hostDiagnosticsCard.hidden = activeRole !== "host";
+    }
+    renderHostDiagnostics();
   };
 
   const formatBlindSummary = (smallBlind, bigBlind) => {
@@ -1403,7 +1522,13 @@ ${renderApiBaseScript()}
 
     if (!response.ok) {
       latestHandView = null;
-      throw new Error("Unable to load private hand cards.");
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch {
+        payload = {};
+      }
+      throw buildSafeServerError(payload, "Unable to load private hand cards.");
     }
 
     let payload = {};
@@ -1454,9 +1579,7 @@ ${renderApiBaseScript()}
 
     if (!response.ok) {
       const fallbackMessage = "Unable to reconnect this player session.";
-      const message =
-        payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
-      throw new Error(message);
+      throw buildSafeServerError(payload, fallbackMessage);
     }
 
     const nextRoomCode = payload && typeof payload.roomCode === "string" ? payload.roomCode : roomCode;
@@ -1517,7 +1640,10 @@ ${renderApiBaseScript()}
           refreshHandView().catch((error) => {
             const message =
               error instanceof Error ? error.message : "Unable to refresh private cards.";
-            showError(message);
+            showError(message, {
+              category: "game",
+              code: readErrorCode(error)
+            });
           });
         } else {
           latestHandView = null;
@@ -1547,7 +1673,10 @@ ${renderApiBaseScript()}
 
         clearError();
       } catch {
-        showError("Received invalid roster payload from server.");
+        showError("Received invalid roster payload from server.", {
+          category: "transport",
+          code: "STREAM_PAYLOAD_INVALID"
+        });
       }
     });
 
@@ -1556,13 +1685,22 @@ ${renderApiBaseScript()}
         const payload = JSON.parse(event.data);
         handleRoomClosed(payload);
       } catch {
-        showError("Received invalid room-close payload from server.");
+        showError("Received invalid room-close payload from server.", {
+          category: "transport",
+          code: "STREAM_PAYLOAD_INVALID"
+        });
       }
     });
 
     stream.addEventListener("error", () => {
       if (!roomClosed) {
-        showError("Realtime connection interrupted. Waiting for reconnection...");
+        const safeTransportMessage =
+          SAFE_ERROR_MESSAGE_BY_CODE.STREAM_INTERRUPTED ??
+          "Realtime connection interrupted. Waiting for reconnection...";
+        showError(safeTransportMessage, {
+          category: "transport",
+          code: "STREAM_INTERRUPTED"
+        });
       }
     });
   };
@@ -1610,9 +1748,7 @@ ${renderApiBaseScript()}
 
       if (!response.ok) {
         const fallbackMessage = "Unable to perform action.";
-        const message =
-          payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
-        throw new Error(message);
+        throw buildSafeServerError(payload, fallbackMessage);
       }
 
       applyRosterPayload(payload);
@@ -1620,7 +1756,10 @@ ${renderApiBaseScript()}
       setEventMessage("Action sent: " + actionType + ".");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unexpected action error.";
-      showError(message);
+      showError(message, {
+        category: "game",
+        code: readErrorCode(error)
+      });
     } finally {
       actionInFlight = false;
       syncActionControls();
@@ -1633,7 +1772,10 @@ ${renderApiBaseScript()}
     }
 
     if (!latestRoster || latestRoster.roomStatus !== "waiting") {
-      showError("Blind values can only be changed before the hand starts.");
+      showError("Blind values can only be changed before the hand starts.", {
+        category: "game",
+        code: "ROOM_NOT_WAITING"
+      });
       syncBlindConfigControls();
       return;
     }
@@ -1642,13 +1784,19 @@ ${renderApiBaseScript()}
     const bigBlind = parseBlindInput(blindBigInput);
 
     if (smallBlind === null || bigBlind === null) {
-      showError("Blind values must be positive integers.");
+      showError("Blind values must be positive integers.", {
+        category: "game",
+        code: "BLIND_VALUE_INVALID"
+      });
       syncBlindConfigControls();
       return;
     }
 
     if (smallBlind > bigBlind) {
-      showError("Small blind must be less than or equal to big blind.");
+      showError("Small blind must be less than or equal to big blind.", {
+        category: "game",
+        code: "BLIND_VALUE_INVALID"
+      });
       syncBlindConfigControls();
       return;
     }
@@ -1680,9 +1828,7 @@ ${renderApiBaseScript()}
 
       if (!response.ok) {
         const fallbackMessage = "Unable to update blind values.";
-        const message =
-          payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
-        throw new Error(message);
+        throw buildSafeServerError(payload, fallbackMessage);
       }
 
       applyRosterPayload(payload);
@@ -1690,7 +1836,10 @@ ${renderApiBaseScript()}
       setEventMessage("Blind values updated.");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unexpected blind-config error.";
-      showError(message);
+      showError(message, {
+        category: "game",
+        code: readErrorCode(error)
+      });
     } finally {
       blindConfigInFlight = false;
       syncBlindConfigControls();
@@ -1698,13 +1847,19 @@ ${renderApiBaseScript()}
   };
 
   if (!/^\\d{6}$/.test(roomCode)) {
-    showError("Room key is missing or invalid.");
+    showError("Room key is missing or invalid.", {
+      category: "transport",
+      code: "ROOM_CODE_INVALID"
+    });
     setControlsDisabled(true);
     return;
   }
 
   if (!reconnectToken) {
-    showError("Reconnect token is missing.");
+    showError("Reconnect token is missing.", {
+      category: "transport",
+      code: "RECONNECT_TOKEN_INVALID"
+    });
     setControlsDisabled(true);
     return;
   }
@@ -1806,9 +1961,7 @@ ${renderApiBaseScript()}
 
         if (!response.ok) {
           const fallbackMessage = "Unable to leave room.";
-          const message =
-            payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
-          throw new Error(message);
+          throw buildSafeServerError(payload, fallbackMessage);
         }
 
         applyRosterPayload(payload);
@@ -1825,7 +1978,10 @@ ${renderApiBaseScript()}
         leaveButton.textContent = "Left room";
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unexpected leave-room error.";
-        showError(message);
+        showError(message, {
+          category: "game",
+          code: readErrorCode(error)
+        });
         leaveButton.disabled = false;
         leaveButton.textContent = "Leave room";
       }
@@ -1860,9 +2016,7 @@ ${renderApiBaseScript()}
 
         if (!response.ok) {
           const fallbackMessage = "Unable to start game.";
-          const message =
-            payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
-          throw new Error(message);
+          throw buildSafeServerError(payload, fallbackMessage);
         }
 
         applyRosterPayload(payload);
@@ -1870,7 +2024,10 @@ ${renderApiBaseScript()}
         setEventMessage("Game started by host.");
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unexpected start-game error.";
-        showError(message);
+        showError(message, {
+          category: "game",
+          code: readErrorCode(error)
+        });
       } finally {
         startButton.textContent = "Start game";
         if (!roomClosed && statusValue && statusValue.textContent === "waiting") {
@@ -1908,9 +2065,7 @@ ${renderApiBaseScript()}
 
         if (!response.ok) {
           const fallbackMessage = "Unable to dissolve room.";
-          const message =
-            payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
-          throw new Error(message);
+          throw buildSafeServerError(payload, fallbackMessage);
         }
 
         handleRoomClosed(payload);
@@ -1919,7 +2074,10 @@ ${renderApiBaseScript()}
         }, 200);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unexpected dissolve-room error.";
-        showError(message);
+        showError(message, {
+          category: "game",
+          code: readErrorCode(error)
+        });
         if (!roomClosed) {
           setControlsDisabled(false);
           dissolveButton.textContent = "Dissolve room";
@@ -1954,7 +2112,10 @@ ${renderApiBaseScript()}
       openStream();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unexpected reconnect error.";
-      showError(message);
+      showError(message, {
+        category: "transport",
+        code: readErrorCode(error)
+      });
       setEventMessage("Reconnect failed.");
       setControlsDisabled(true);
     }
@@ -1978,6 +2139,12 @@ ${renderApiBaseScript()}
         <div class="result-row"><span>Players connected</span> <strong data-testid="room-player-count">-</strong></div>
         <div class="result-row"><span>Last event</span> <strong data-testid="room-last-event">Waiting for sync...</strong></div>
         <ul class="roster-list" data-testid="room-live-roster"></ul>
+      </section>
+
+      <section class="result-card" data-testid="host-diagnostics-card">
+        <h2>Host diagnostics</h2>
+        <p class="tip" data-testid="host-diagnostics-empty">No runtime errors captured for this host session.</p>
+        <ul class="roster-list" data-testid="host-diagnostics-list"></ul>
       </section>
 
       <section class="result-card" data-testid="blind-config-card">

@@ -1606,6 +1606,67 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires escalation for baseline/dev server checks.
 
+# Session 2026-02-20 05:36 CST
+Goal:
+- Complete F-026 local-session observability with actionable backend logs and host-visible safe error diagnostics.
+
+Current baseline check:
+- init.sh: pass (with sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 1d766e111165b520d3e26726d3378c841f0d742c
+- SESSION_SCOPE_PATHS:
+  - backend/src/dev-server.ts
+  - frontend/src/dev-preview.ts
+  - README.md
+  - scripts/verify_f026.sh
+  - package.json
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added structured backend observability logging with correlation metadata (`requestId`, `roomCode`, event context) for API ingress, room lifecycle transitions, SSE stream lifecycle, and request failure paths.
+- Added host-only runtime diagnostics panel that records transport/game failures with capped history and safe error messages mapped by backend error codes.
+- Applied safe client error handling wrappers for room actions (`reconnect/start/leave/dissolve/action/blinds`) to avoid exposing internals while preserving actionable host feedback.
+- Documented local runtime observability surfaces in README and added `npm run verify:f026` to automate acceptance checks.
+- Flipped only `F-026.passes` from `false` to `true`.
+
+Verification evidence:
+- commands: npm run verify:f026
+- key outputs:
+  - first sandboxed run failed with `EPERM listen 0.0.0.0:4174`
+  - rerun with escalation passed (`F-026 verification passed`)
+  - verified backend log markers include `[backend-observe]`, `requestId`, `roomCode`, `room_created`, `room_joined`, `room_roster_event` (`eventType:start`), and `room_closed_event`
+- commands: bash init.sh
+- key outputs:
+  - first sandboxed run failed with `EPERM listen 0.0.0.0:4173`
+  - rerun with escalation succeeded (`baseline smoke passed`)
+- commands: npm run test
+- key outputs: shared/backend/frontend test suites all passed (`2 + 37 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-026
+- key outputs: OK: only F-026.passes changed from false to true
+
+Files changed:
+- backend/src/dev-server.ts
+- frontend/src/dev-preview.ts
+- README.md
+- scripts/verify_f026.sh
+- package.json
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all features currently pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires escalation for baseline/dev server checks.
+
 # Session 2026-02-20 05:09 CST
 Goal:
 - Implement F-022 input validation and lightweight abuse controls for room-key/player-name entry points.

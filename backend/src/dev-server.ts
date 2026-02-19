@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
@@ -29,6 +30,30 @@ const DEFAULT_JOIN_INVALID_BLOCK_MS = 60 * 1000;
 
 const streamSubscribersByRoomCode = new Map<string, Set<ServerResponse>>();
 const streamCountByRoomActorKey = new Map<string, number>();
+const OBSERVABILITY_LOG_PREFIX = "[backend-observe]";
+
+function logObservability(
+  level: "info" | "warn" | "error",
+  event: string,
+  metadata: Record<string, unknown>
+): void {
+  const payload = {
+    ts: new Date().toISOString(),
+    level,
+    event,
+    ...metadata
+  };
+  const line = `${OBSERVABILITY_LOG_PREFIX} ${JSON.stringify(payload)}`;
+  if (level === "error") {
+    console.error(line);
+    return;
+  }
+  if (level === "warn") {
+    console.warn(line);
+    return;
+  }
+  console.log(line);
+}
 
 function getLanIpv4Addresses(): string[] {
   const interfaces = networkInterfaces();
@@ -210,6 +235,7 @@ function sendSseEvent(res: ServerResponse, eventName: string, payload: Record<st
 
 function publishRosterEvent(params: {
   roomCode: string;
+  requestId?: string;
   eventType:
     | "sync"
     | "join"
@@ -223,8 +249,17 @@ function publishRosterEvent(params: {
   changedPlayerId?: string;
   changedDisplayName?: string;
 }): void {
-  const subscribers = streamSubscribersByRoomCode.get(params.roomCode);
-  if (!subscribers || subscribers.size === 0) {
+  const subscribers = streamSubscribersByRoomCode.get(params.roomCode) ?? new Set<ServerResponse>();
+
+  logObservability("info", "room_roster_event", {
+    requestId: params.requestId ?? null,
+    roomCode: params.roomCode,
+    eventType: params.eventType,
+    changedPlayerId: params.changedPlayerId ?? null,
+    subscriberCount: subscribers.size
+  });
+
+  if (subscribers.size === 0) {
     return;
   }
 
@@ -250,16 +285,14 @@ function publishRosterEvent(params: {
 
 function publishRoomClosedEvent(params: {
   roomCode: string;
+  requestId?: string;
   dissolvedByPlayerId: string;
   dissolvedByDisplayName: string;
   playerCount: number;
   players: unknown[];
   roomStatus: string;
 }): void {
-  const subscribers = streamSubscribersByRoomCode.get(params.roomCode);
-  if (!subscribers || subscribers.size === 0) {
-    return;
-  }
+  const subscribers = streamSubscribersByRoomCode.get(params.roomCode) ?? new Set<ServerResponse>();
 
   const payload = {
     roomCode: params.roomCode,
@@ -271,6 +304,18 @@ function publishRoomClosedEvent(params: {
     changedDisplayName: params.dissolvedByDisplayName,
     occurredAtMs: Date.now()
   };
+
+  logObservability("info", "room_closed_event", {
+    requestId: params.requestId ?? null,
+    roomCode: params.roomCode,
+    dissolvedByPlayerId: params.dissolvedByPlayerId,
+    playerCount: params.playerCount,
+    subscriberCount: subscribers.size
+  });
+
+  if (subscribers.size === 0) {
+    return;
+  }
 
   for (const subscriber of subscribers) {
     sendSseEvent(subscriber, "room_closed", payload);
@@ -409,6 +454,7 @@ const server = createServer(async (req, res) => {
 
   const url = new URL(req.url, `http://${req.headers.host ?? `${host}:${port}`}`);
   const method = req.method ?? "GET";
+  const requestId = randomUUID().slice(0, 8);
 
   if (url.pathname === "/healthz") {
     sendJson(res, 200, {
@@ -421,6 +467,13 @@ const server = createServer(async (req, res) => {
   }
 
   if (url.pathname.startsWith("/api/")) {
+    logObservability("info", "api_request_received", {
+      requestId,
+      method,
+      path: url.pathname,
+      clientSessionKey: extractClientSessionKey(req)
+    });
+
     if (method === "OPTIONS") {
       res.statusCode = 204;
       setApiCorsHeaders(res);
@@ -456,6 +509,12 @@ const server = createServer(async (req, res) => {
         const actorStreamKey = actorPlayerId
           ? incrementStreamCountForActor(roster.roomCode, actorPlayerId)
           : null;
+        logObservability("info", "room_stream_opened", {
+          requestId,
+          roomCode: roster.roomCode,
+          actorPlayerId: actorPlayerId || null,
+          subscriberCount: subscribers.size
+        });
 
         const heartbeat = setInterval(() => {
           if (!res.writableEnded) {
@@ -466,6 +525,11 @@ const server = createServer(async (req, res) => {
         req.on("close", () => {
           clearInterval(heartbeat);
           removeSubscriber(roster.roomCode, res);
+          logObservability("info", "room_stream_closed", {
+            requestId,
+            roomCode: roster.roomCode,
+            actorPlayerId: actorPlayerId || null
+          });
           if (!actorPlayerId) {
             return;
           }
@@ -477,6 +541,7 @@ const server = createServer(async (req, res) => {
             const disconnected = roomStore.disconnectPlayer(actorPlayerId, roster.roomCode);
             if (disconnected.changedConnectionState || disconnected.autoFoldApplied) {
               publishRosterEvent({
+                requestId,
                 roomCode: disconnected.roomCode,
                 eventType: "disconnect",
                 changedPlayerId: disconnected.disconnectedPlayerId,
@@ -489,6 +554,11 @@ const server = createServer(async (req, res) => {
         });
         return;
       } catch (error) {
+        logObservability("warn", "room_stream_open_failed", {
+          requestId,
+          roomCode,
+          actorPlayerId: actorPlayerId || null
+        });
         if (error instanceof RoomJoinError) {
           sendJson(res, mapRoomErrorToStatus(error), { error: error.message, code: error.code }, true);
           return;
@@ -570,6 +640,12 @@ const server = createServer(async (req, res) => {
 
           const result = roomStore.createRoom(displayName);
           sendJson(res, 201, result, true);
+          logObservability("info", "room_created", {
+            requestId,
+            roomCode: result.roomCode,
+            actorPlayerId: result.hostPlayerId,
+            playerCount: result.playerCount
+          });
           return;
         }
 
@@ -577,6 +653,11 @@ const server = createServer(async (req, res) => {
           const clientSessionKey = extractClientSessionKey(req);
           const joinGate = joinAttemptThrottle.check(clientSessionKey);
           if (!joinGate.allowed) {
+            logObservability("warn", "join_rate_limited_preflight", {
+              requestId,
+              path: url.pathname,
+              retryAfterMs: joinGate.retryAfterMs
+            });
             sendCodeError(
               res,
               429,
@@ -598,6 +679,11 @@ const server = createServer(async (req, res) => {
           if (typeof displayName !== "string") {
             const decision = joinAttemptThrottle.recordInvalid(clientSessionKey);
             if (!decision.allowed) {
+              logObservability("warn", "join_rate_limited_payload", {
+                requestId,
+                path: url.pathname,
+                retryAfterMs: decision.retryAfterMs
+              });
               sendCodeError(
                 res,
                 429,
@@ -623,6 +709,11 @@ const server = createServer(async (req, res) => {
           if (typeof roomCode !== "string") {
             const decision = joinAttemptThrottle.recordInvalid(clientSessionKey);
             if (!decision.allowed) {
+              logObservability("warn", "join_rate_limited_payload", {
+                requestId,
+                path: url.pathname,
+                retryAfterMs: decision.retryAfterMs
+              });
               sendCodeError(
                 res,
                 429,
@@ -649,7 +740,14 @@ const server = createServer(async (req, res) => {
             const result = roomStore.joinRoom(displayName, roomCode);
             joinAttemptThrottle.recordSuccess(clientSessionKey);
             sendJson(res, 200, result, true);
+            logObservability("info", "room_joined", {
+              requestId,
+              roomCode: result.roomCode,
+              actorPlayerId: result.joinedPlayerId,
+              playerCount: result.playerCount
+            });
             publishRosterEvent({
+              requestId,
               roomCode: result.roomCode,
               eventType: "join",
               changedPlayerId: result.joinedPlayerId,
@@ -660,6 +758,12 @@ const server = createServer(async (req, res) => {
             if (error instanceof RoomJoinError && shouldCountJoinInvalidAttempt(error.code)) {
               const decision = joinAttemptThrottle.recordInvalid(clientSessionKey);
               if (!decision.allowed) {
+                logObservability("warn", "join_rate_limited_error", {
+                  requestId,
+                  path: url.pathname,
+                  retryAfterMs: decision.retryAfterMs,
+                  roomErrorCode: error.code
+                });
                 sendCodeError(
                   res,
                   429,
@@ -701,8 +805,15 @@ const server = createServer(async (req, res) => {
 
           const result = roomStore.reconnectPlayer(reconnectToken, roomCode, displayName);
           sendJson(res, 200, result, true);
+          logObservability("info", "room_reconnected", {
+            requestId,
+            roomCode: result.roomCode,
+            actorPlayerId: result.reconnectedPlayerId,
+            changedConnectionState: result.changedConnectionState
+          });
           if (result.changedConnectionState) {
             publishRosterEvent({
+              requestId,
               roomCode: result.roomCode,
               eventType: "reconnect",
               changedPlayerId: result.reconnectedPlayerId,
@@ -731,6 +842,7 @@ const server = createServer(async (req, res) => {
           const result = roomStore.leaveRoom(playerId, roomCode);
           sendJson(res, 200, result, true);
           publishRosterEvent({
+            requestId,
             roomCode: result.roomCode,
             eventType: "leave",
             changedPlayerId: result.leftPlayerId,
@@ -759,6 +871,7 @@ const server = createServer(async (req, res) => {
           sendJson(res, 200, result, true);
           if (result.changedConnectionState || result.autoFoldApplied) {
             publishRosterEvent({
+              requestId,
               roomCode: result.roomCode,
               eventType: "disconnect",
               changedPlayerId: result.disconnectedPlayerId,
@@ -794,6 +907,7 @@ const server = createServer(async (req, res) => {
           const result = roomStore.setBlindConfig(actorPlayerId, roomCode, smallBlind, bigBlind);
           sendJson(res, 200, result, true);
           publishRosterEvent({
+            requestId,
             roomCode: result.roomCode,
             eventType: "sync",
             changedPlayerId: actorPlayerId
@@ -820,6 +934,7 @@ const server = createServer(async (req, res) => {
           const result = roomStore.startGame(actorPlayerId, roomCode);
           sendJson(res, 200, result, true);
           publishRosterEvent({
+            requestId,
             roomCode: result.roomCode,
             eventType: "start",
             changedPlayerId: result.startedByPlayerId,
@@ -869,6 +984,7 @@ const server = createServer(async (req, res) => {
           const result = roomStore.performAction(actorPlayerId, roomCode, action, actionSequence);
           sendJson(res, 200, result, true);
           publishRosterEvent({
+            requestId,
             roomCode: result.roomCode,
             eventType: result.actionSequenceStatus === "applied" ? "action" : "sync",
             changedPlayerId: result.actedByPlayerId,
@@ -902,6 +1018,7 @@ const server = createServer(async (req, res) => {
           const result = roomStore.advanceHandPhase(actorPlayerId, roomCode, expectedCurrentStreet);
           sendJson(res, 200, result, true);
           publishRosterEvent({
+            requestId,
             roomCode: result.roomCode,
             eventType: "phase",
             changedPlayerId: result.advancedByPlayerId,
@@ -929,6 +1046,7 @@ const server = createServer(async (req, res) => {
           const result = roomStore.resolveShowdown(actorPlayerId, roomCode);
           sendJson(res, 200, result, true);
           publishRosterEvent({
+            requestId,
             roomCode: result.roomCode,
             eventType: "showdown",
             changedPlayerId: result.resolvedByPlayerId,
@@ -955,6 +1073,7 @@ const server = createServer(async (req, res) => {
         const result = roomStore.dissolveRoom(actorPlayerId, roomCode);
         sendJson(res, 200, result, true);
         publishRoomClosedEvent({
+          requestId,
           roomCode: result.roomCode,
           dissolvedByPlayerId: result.dissolvedByPlayerId,
           dissolvedByDisplayName: result.dissolvedByDisplayName,
@@ -975,9 +1094,16 @@ const server = createServer(async (req, res) => {
           error instanceof RoomHostControlError ||
           error instanceof RoomHandStateError
         ) {
+          const statusCode = mapRoomErrorToStatus(error);
+          logObservability("warn", "room_request_rejected", {
+            requestId,
+            path: url.pathname,
+            errorCode: error.code,
+            statusCode
+          });
           sendJson(
             res,
-            mapRoomErrorToStatus(error),
+            statusCode,
             { error: error.message, code: error.code },
             true
           );
@@ -985,16 +1111,30 @@ const server = createServer(async (req, res) => {
         }
 
         if (error instanceof Error && error.message === "INVALID_JSON") {
+          logObservability("warn", "room_request_invalid_json", {
+            requestId,
+            path: url.pathname
+          });
           sendCodeError(res, 400, "REQUEST_JSON_INVALID", "Invalid JSON body.", { useCors: true });
           return;
         }
 
         if (error instanceof Error && error.message === "BODY_TOO_LARGE") {
+          logObservability("warn", "room_request_body_too_large", {
+            requestId,
+            path: url.pathname
+          });
           sendCodeError(res, 413, "REQUEST_BODY_TOO_LARGE", "Request body is too large.", {
             useCors: true
           });
           return;
         }
+
+        logObservability("error", "room_request_unhandled_error", {
+          requestId,
+          path: url.pathname,
+          message: error instanceof Error ? error.message : "unknown"
+        });
 
         sendCodeError(
           res,
@@ -1007,6 +1147,11 @@ const server = createServer(async (req, res) => {
       }
     }
 
+    logObservability("warn", "api_route_not_found", {
+      requestId,
+      method,
+      path: url.pathname
+    });
     sendCodeError(res, 404, "API_ROUTE_NOT_FOUND", "API route not found.", { useCors: true });
     return;
   }
@@ -1022,6 +1167,12 @@ if (roomCleanupIntervalMs > 0) {
     for (const roomCode of deletedRoomCodes) {
       closeRoomSubscribers(roomCode);
     }
+    if (deletedRoomCodes.length > 0) {
+      logObservability("info", "room_cleanup_deleted", {
+        deletedRoomCodes,
+        deletedRoomCount: deletedRoomCodes.length
+      });
+    }
   }, roomCleanupIntervalMs);
   idleRoomCleanupTimer.unref();
 }
@@ -1032,4 +1183,11 @@ server.listen(port, host, () => {
   for (const reachableHost of accessibleHosts) {
     console.log(`backend reachable at http://${reachableHost}:${port}`);
   }
+  logObservability("info", "backend_server_ready", {
+    bindHost: host,
+    port,
+    accessibleHosts,
+    roomIdleTimeoutMs,
+    roomCleanupIntervalMs
+  });
 });

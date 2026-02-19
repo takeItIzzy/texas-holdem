@@ -51,3 +51,19 @@ Run this shell-based check to verify the operator runbook and startup behavior:
 ```bash
 npm run verify:f020
 ```
+
+## Runtime observability
+
+Use this project in one terminal window and monitor runtime diagnostics in the same terminal where `npm run dev` is running.
+
+- Backend emits structured observability lines prefixed with `[backend-observe]`.
+- Each log line includes event metadata such as `requestId`, `roomCode`, and action-specific fields when available.
+- Key lifecycle and game-transition events are logged (room create/join/leave/disconnect/reconnect/start/action/showdown/dissolve).
+
+In the room UI, hosts also get a **Host diagnostics** panel that captures transport/game errors with safe user-facing messages (without exposing internal stack traces).
+
+Run this shell-based check to verify observability wiring:
+
+```bash
+npm run verify:f026
+```
