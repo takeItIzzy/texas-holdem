@@ -1267,6 +1267,56 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     };
   }
 
+  function settleShowdownForHandCompletion(room: RoomRecord, runtime: HandRuntime): void {
+    const showdownSummary = runtime.showdownSummary;
+    if (!showdownSummary) {
+      throw new RoomHandStateError(
+        "HAND_PHASE_OUT_OF_ORDER",
+        "Showdown must be resolved before completing the hand."
+      );
+    }
+
+    for (const player of room.state.players) {
+      if (!player.isConnected) {
+        continue;
+      }
+
+      const payout = showdownSummary.totalPayoutByPlayerId[player.playerId] ?? 0;
+      player.chips += payout;
+
+      if (player.chips <= 0) {
+        player.chips = 0;
+        player.isConnected = false;
+        player.hasFolded = true;
+        player.isAllIn = true;
+        continue;
+      }
+
+      player.hasFolded = false;
+      player.isAllIn = false;
+    }
+
+    const hostStillConnected = room.state.players.some(
+      (player) => player.playerId === room.hostPlayerId && player.isConnected
+    );
+    if (hostStillConnected) {
+      return;
+    }
+
+    const nextHost = room.state.players
+      .filter((player) => player.isConnected)
+      .slice()
+      .sort((left, right) => left.seatIndex - right.seatIndex)[0];
+
+    if (!nextHost) {
+      return;
+    }
+
+    room.hostPlayerId = nextHost.playerId;
+    room.hostDisplayName = nextHost.displayName;
+    room.state.hostPlayerId = nextHost.playerId;
+  }
+
   function revealCardsForStreet(room: RoomRecord, street: HandStreet): void {
     if (street === "flop") {
       room.state.communityCards.push(...drawCards(room, FLOP_CARD_COUNT));
@@ -1426,11 +1476,17 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       throw new RoomHostControlError("HOST_ONLY_ACTION", "Only host may start game.");
     }
 
-    if (room.status !== "waiting") {
-      throw new RoomHostControlError("ROOM_NOT_WAITING", "Game is already started or room is closed.");
+    const canStartFromWaiting = room.status === "waiting";
+    const canStartFromComplete = room.status === "in-hand" && room.state.street === "complete";
+    if (!canStartFromWaiting && !canStartFromComplete) {
+      throw new RoomHostControlError(
+        "ROOM_NOT_WAITING",
+        "Game can only start from waiting lobby or completed hand state."
+      );
     }
 
-    const connectedCount = room.state.players.filter((player) => player.isConnected).length;
+    const connectedPlayers = getConnectedPlayersSorted(room);
+    const connectedCount = connectedPlayers.length;
     if (connectedCount < MIN_PLAYERS_TO_START || connectedCount > MAX_PLAYERS_PER_ROOM) {
       throw new RoomHostControlError(
         "INVALID_PLAYER_COUNT_TO_START",
@@ -1443,8 +1499,13 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     room.state.street = "preflop";
     room.state.communityCards = [];
     room.handRuntime = null;
-    const connectedPlayers = getConnectedPlayersSorted(room);
-    const dealerButtonSeatIndex = determineDealerSeatIndex(room, connectedPlayers);
+    const canReuseDealerButton =
+      canStartFromComplete &&
+      room.dealerButtonSeatIndex !== null &&
+      connectedPlayers.some((player) => player.seatIndex === room.dealerButtonSeatIndex);
+    const dealerButtonSeatIndex = canReuseDealerButton
+      ? room.dealerButtonSeatIndex!
+      : determineDealerSeatIndex(room, connectedPlayers);
     room.dealerButtonSeatIndex = dealerButtonSeatIndex;
 
     for (const player of connectedPlayers) {
@@ -1769,6 +1830,10 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     } else {
       room.state.actingPlayerId = null;
       runtime.pendingActionPlayerIds.clear();
+    }
+
+    if (nextStreet === "complete") {
+      settleShowdownForHandCompletion(room, runtime);
     }
 
     if (nextStreet === "complete" && room.dealerButtonSeatIndex !== null) {

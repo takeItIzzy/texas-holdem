@@ -875,3 +875,65 @@ Next candidate features:
 
 Open risks/blockers:
 - None for this replacement; showdown contract and deterministic tie remainder behavior are preserved.
+
+# Session 2026-02-20 02:25 CST
+Goal:
+- Implement F-014 chip settlement + busted-player removal from active seats + clean next-hand transition.
+
+Current baseline check:
+- init.sh: pass (after sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: fa3022f3520482820633b4be49d8fb1d874568e7
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/test/room-store.test.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added showdown settlement on `showdown -> complete` transition:
+  - applies `showdownSummary.totalPayoutByPlayerId` into player chip stacks,
+  - marks zero-chip players as busted by removing them from active seats (`isConnected=false`),
+  - resets per-player fold/all-in flags for surviving players.
+- Added host reassignment after completion when previous host busts:
+  - selects next connected player by seat order,
+  - updates both room-level and state-level host identifiers.
+- Enabled clean next-hand start from completed hand state:
+  - `startGame` now allows start from `in-hand + complete` in addition to waiting lobby,
+  - reuses current dealer button when valid (avoids double-rotation between `complete` and restart),
+  - preserves host-only/start-count guardrails.
+- Added deterministic backend tests for F-014:
+  - payout settlement + bust removal + next-hand restart from `complete`,
+  - host bust => host transfer => restart by new host.
+- Flipped only `F-014.passes` from false to true.
+
+Verification evidence:
+- commands: npm run test --workspace backend
+- key outputs: backend test suite passed with 25/25 including new F-014 coverage
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: local API e2e (3-player path: host all-in -> fold -> call -> showdown resolve -> complete -> restart)
+- key outputs: completion reached `street=complete`, connected host persisted/transferred as needed, restart succeeded with `nextHandStreet=preflop`, `nextHandNumber=2`
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-014
+- key outputs: OK: only F-014.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/test/room-store.test.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-015
+
+Open risks/blockers:
+- API roster payload does not currently expose per-player chips, so chip settlement visibility is validated through backend automated tests rather than direct API response fields.

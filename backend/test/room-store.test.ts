@@ -992,6 +992,145 @@ test("resolveShowdown splits tied pots deterministically by seat order", () => {
   });
 });
 
+test("complete hand settles payouts, busts zero-chip players, and allows next hand from complete", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700017",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "flop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "turn");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river");
+
+  const room = roomStore.getRoom(created.roomCode);
+  assert.ok(room?.handRuntime);
+  room!.state.street = "showdown";
+  room!.state.communityCards = ["Ah", "Kh", "Qh", "Jh", "2c"];
+  room!.state.pot = 300;
+  room!.handRuntime!.holeCardsByPlayerId.set(created.hostPlayerId, ["9d", "9c"]);
+  room!.handRuntime!.holeCardsByPlayerId.set(p1.joinedPlayerId, ["Ac", "Ad"]);
+  room!.handRuntime!.holeCardsByPlayerId.set(p2.joinedPlayerId, ["Th", "3h"]);
+  room!.handRuntime!.pots = [
+    {
+      potIndex: 0,
+      kind: "main",
+      amount: 300,
+      contributionCap: 100,
+      contributorPlayerIds: [created.hostPlayerId, p1.joinedPlayerId, p2.joinedPlayerId],
+      eligiblePlayerIds: [created.hostPlayerId, p1.joinedPlayerId, p2.joinedPlayerId]
+    }
+  ];
+
+  const hostState = room!.state.players.find((player) => player.playerId === created.hostPlayerId);
+  const p1State = room!.state.players.find((player) => player.playerId === p1.joinedPlayerId);
+  const p2State = room!.state.players.find((player) => player.playerId === p2.joinedPlayerId);
+  assert.ok(hostState && p1State && p2State);
+  hostState!.chips = 120;
+  p1State!.chips = 0;
+  p2State!.chips = 10;
+
+  const resolved = roomStore.resolveShowdown(created.hostPlayerId, created.roomCode);
+  assert.deepEqual(resolved.showdownSummary?.totalPayoutByPlayerId, {
+    [p2.joinedPlayerId]: 300
+  });
+
+  const complete = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "showdown");
+  assert.equal(complete.street, "complete");
+  assert.equal(complete.playerCount, 2);
+  const completeP1 = complete.players.find((player) => player.playerId === p1.joinedPlayerId);
+  assert.equal(completeP1?.isConnected, false);
+
+  const settledRoom = roomStore.getRoom(created.roomCode);
+  assert.ok(settledRoom);
+  const settledHost = settledRoom?.state.players.find((player) => player.playerId === created.hostPlayerId);
+  const settledP1 = settledRoom?.state.players.find((player) => player.playerId === p1.joinedPlayerId);
+  const settledP2 = settledRoom?.state.players.find((player) => player.playerId === p2.joinedPlayerId);
+  assert.equal(settledHost?.chips, 120);
+  assert.equal(settledP1?.chips, 0);
+  assert.equal(settledP2?.chips, 310);
+  assert.equal(settledP1?.isConnected, false);
+
+  const nextHand = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(nextHand.handNumber, 2);
+  assert.equal(nextHand.street, "preflop");
+  assert.equal(nextHand.playerCount, 2);
+  assert.equal(nextHand.currentBetByPlayerId[p1.joinedPlayerId], undefined);
+  assert.equal(nextHand.pendingActionPlayerIds.includes(p1.joinedPlayerId), false);
+
+  const nextRoom = roomStore.getRoom(created.roomCode);
+  assert.equal(nextRoom?.handRuntime?.holeCardsByPlayerId.has(p1.joinedPlayerId), false);
+});
+
+test("complete hand reassigns host when previous host busts", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700018",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "flop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "turn");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river");
+
+  const room = roomStore.getRoom(created.roomCode);
+  assert.ok(room?.handRuntime);
+  room!.state.street = "showdown";
+  room!.state.communityCards = ["Ah", "Kh", "Qh", "Jh", "2c"];
+  room!.state.pot = 100;
+  room!.handRuntime!.holeCardsByPlayerId.set(created.hostPlayerId, ["Tc", "9c"]);
+  room!.handRuntime!.holeCardsByPlayerId.set(p1.joinedPlayerId, ["Ac", "Ad"]);
+  room!.handRuntime!.holeCardsByPlayerId.set(p2.joinedPlayerId, ["Th", "3h"]);
+  room!.handRuntime!.pots = [
+    {
+      potIndex: 0,
+      kind: "main",
+      amount: 100,
+      contributionCap: 50,
+      contributorPlayerIds: [created.hostPlayerId, p1.joinedPlayerId, p2.joinedPlayerId],
+      eligiblePlayerIds: [created.hostPlayerId, p1.joinedPlayerId, p2.joinedPlayerId]
+    }
+  ];
+
+  const hostState = room!.state.players.find((player) => player.playerId === created.hostPlayerId);
+  const p1State = room!.state.players.find((player) => player.playerId === p1.joinedPlayerId);
+  const p2State = room!.state.players.find((player) => player.playerId === p2.joinedPlayerId);
+  assert.ok(hostState && p1State && p2State);
+  hostState!.chips = 0;
+  p1State!.chips = 10;
+  p2State!.chips = 20;
+
+  roomStore.resolveShowdown(created.hostPlayerId, created.roomCode);
+  const complete = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "showdown");
+  const completedHost = complete.players.find((player) => player.playerId === created.hostPlayerId);
+  assert.equal(completedHost?.isConnected, false);
+
+  const reassigned = roomStore.getRoom(created.roomCode);
+  assert.equal(reassigned?.hostPlayerId, p1.joinedPlayerId);
+  assert.equal(reassigned?.state.hostPlayerId, p1.joinedPlayerId);
+
+  const nextHand = roomStore.startGame(p1.joinedPlayerId, created.roomCode);
+  assert.equal(nextHand.startedByPlayerId, p1.joinedPlayerId);
+  assert.equal(nextHand.smallBlindPlayerId === created.hostPlayerId, false);
+  assert.equal(nextHand.bigBlindPlayerId === created.hostPlayerId, false);
+});
+
 test("host can dissolve room and disconnect remaining players", () => {
   const roomStore = createRoomStore({
     nextRoomCode: () => "700004",
