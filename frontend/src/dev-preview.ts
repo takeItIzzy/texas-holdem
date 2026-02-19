@@ -549,14 +549,18 @@ function roomPage(): string {
 
   const roomCodeValue = document.querySelector('[data-testid="room-code-value"]');
   const roleValue = document.querySelector('[data-testid="room-role-value"]');
+  const statusValue = document.querySelector('[data-testid="room-status-value"]');
   const playerValue = document.querySelector('[data-testid="room-player-value"]');
   const playerCountValue = document.querySelector('[data-testid="room-player-count"]');
   const eventValue = document.querySelector('[data-testid="room-last-event"]');
   const rosterList = document.querySelector('[data-testid="room-live-roster"]');
   const errorBox = document.querySelector('[data-testid="room-live-error"]');
+  const startButton = document.querySelector('[data-testid="start-game-submit"]');
+  const dissolveButton = document.querySelector('[data-testid="dissolve-room-submit"]');
   const leaveButton = document.querySelector('[data-testid="leave-room-submit"]');
 
   let stream = null;
+  let roomClosed = false;
 
   const showError = (message) => {
     if (!errorBox) {
@@ -578,6 +582,13 @@ function roomPage(): string {
     if (eventValue) {
       eventValue.textContent = message;
     }
+  };
+
+  const setStatus = (status) => {
+    if (!statusValue) {
+      return;
+    }
+    statusValue.textContent = typeof status === "string" && status.length > 0 ? status : "waiting";
   };
 
   const renderRoster = (players) => {
@@ -612,6 +623,49 @@ function roomPage(): string {
     }
   };
 
+  const setControlsDisabled = (disabled) => {
+    if (startButton instanceof HTMLButtonElement) {
+      startButton.disabled = disabled;
+    }
+    if (dissolveButton instanceof HTMLButtonElement) {
+      dissolveButton.disabled = disabled;
+    }
+    if (leaveButton instanceof HTMLButtonElement) {
+      leaveButton.disabled = disabled;
+    }
+  };
+
+  const applyRosterPayload = (payload) => {
+    if (payload && typeof payload.playerCount === "number" && playerCountValue) {
+      playerCountValue.textContent = String(payload.playerCount);
+    }
+
+    if (payload && typeof payload.roomStatus === "string") {
+      setStatus(payload.roomStatus);
+      if (payload.roomStatus !== "waiting" && startButton instanceof HTMLButtonElement) {
+        startButton.disabled = true;
+      }
+      if (payload.roomStatus !== "waiting" && leaveButton instanceof HTMLButtonElement && role !== "host") {
+        leaveButton.disabled = true;
+      }
+    }
+
+    const players = payload && Array.isArray(payload.players) ? payload.players : [];
+    renderRoster(players);
+  };
+
+  const handleRoomClosed = (payload) => {
+    roomClosed = true;
+    applyRosterPayload(payload);
+    setStatus("dissolved");
+    setEventMessage("Room dissolved by host.");
+    setControlsDisabled(true);
+    if (stream) {
+      stream.close();
+      stream = null;
+    }
+  };
+
   if (!/^\\d{6}$/.test(roomCode)) {
     showError("Room key is missing or invalid.");
     return;
@@ -631,13 +685,33 @@ function roomPage(): string {
   if (playerValue) {
     playerValue.textContent = displayName || "Unknown";
   }
+  setStatus("waiting");
 
   if (role === "host" && leaveButton instanceof HTMLButtonElement) {
     leaveButton.hidden = true;
   }
+  if (role !== "host") {
+    if (startButton instanceof HTMLButtonElement) {
+      startButton.hidden = true;
+    }
+    if (dissolveButton instanceof HTMLButtonElement) {
+      dissolveButton.hidden = true;
+    }
+  }
+  if (role === "host") {
+    if (startButton instanceof HTMLButtonElement) {
+      startButton.hidden = false;
+    }
+    if (dissolveButton instanceof HTMLButtonElement) {
+      dissolveButton.hidden = false;
+    }
+  }
 
   if (leaveButton instanceof HTMLButtonElement) {
     leaveButton.addEventListener("click", async () => {
+      if (roomClosed) {
+        return;
+      }
       clearError();
       leaveButton.disabled = true;
       leaveButton.textContent = "Leaving...";
@@ -665,12 +739,7 @@ function roomPage(): string {
           throw new Error(message);
         }
 
-        if (payload && typeof payload.playerCount === "number" && playerCountValue) {
-          playerCountValue.textContent = String(payload.playerCount);
-        }
-
-        const players = payload && Array.isArray(payload.players) ? payload.players : [];
-        renderRoster(players);
+        applyRosterPayload(payload);
         setEventMessage("You left the room.");
 
         if (stream) {
@@ -688,6 +757,101 @@ function roomPage(): string {
     });
   }
 
+  if (startButton instanceof HTMLButtonElement) {
+    startButton.addEventListener("click", async () => {
+      if (roomClosed) {
+        return;
+      }
+
+      clearError();
+      startButton.disabled = true;
+      startButton.textContent = "Starting...";
+
+      try {
+        const response = await fetch(apiBaseUrl + "/api/rooms/start", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ roomCode, actorPlayerId: playerId })
+        });
+
+        let payload = {};
+        try {
+          payload = await response.json();
+        } catch {
+          payload = {};
+        }
+
+        if (!response.ok) {
+          const fallbackMessage = "Unable to start game.";
+          const message =
+            payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
+          throw new Error(message);
+        }
+
+        applyRosterPayload(payload);
+        setEventMessage("Game started by host.");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unexpected start-game error.";
+        showError(message);
+      } finally {
+        startButton.textContent = "Start game";
+        if (!roomClosed && statusValue && statusValue.textContent === "waiting") {
+          startButton.disabled = false;
+        }
+      }
+    });
+  }
+
+  if (dissolveButton instanceof HTMLButtonElement) {
+    dissolveButton.addEventListener("click", async () => {
+      if (roomClosed) {
+        return;
+      }
+
+      clearError();
+      setControlsDisabled(true);
+      dissolveButton.textContent = "Dissolving...";
+
+      try {
+        const response = await fetch(apiBaseUrl + "/api/rooms/dissolve", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ roomCode, actorPlayerId: playerId })
+        });
+
+        let payload = {};
+        try {
+          payload = await response.json();
+        } catch {
+          payload = {};
+        }
+
+        if (!response.ok) {
+          const fallbackMessage = "Unable to dissolve room.";
+          const message =
+            payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
+          throw new Error(message);
+        }
+
+        handleRoomClosed(payload);
+        window.setTimeout(() => {
+          window.location.assign("/");
+        }, 200);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unexpected dissolve-room error.";
+        showError(message);
+        if (!roomClosed) {
+          setControlsDisabled(false);
+          dissolveButton.textContent = "Dissolve room";
+        }
+      }
+    });
+  }
+
   clearError();
 
   stream = new EventSource(apiBaseUrl + "/api/rooms/stream?roomCode=" + encodeURIComponent(roomCode));
@@ -696,12 +860,7 @@ function roomPage(): string {
     try {
       const payload = JSON.parse(event.data);
 
-      if (payload && typeof payload.playerCount === "number" && playerCountValue) {
-        playerCountValue.textContent = String(payload.playerCount);
-      }
-
-      const players = payload && Array.isArray(payload.players) ? payload.players : [];
-      renderRoster(players);
+      applyRosterPayload(payload);
 
       const changedName =
         payload && typeof payload.changedDisplayName === "string" ? payload.changedDisplayName : "";
@@ -711,6 +870,8 @@ function roomPage(): string {
         setEventMessage(changedName + " joined the room.");
       } else if (eventType === "leave" && changedName) {
         setEventMessage(changedName + " left the room.");
+      } else if (eventType === "start") {
+        setEventMessage("Game started by host.");
       } else {
         setEventMessage("Roster synchronized.");
       }
@@ -721,8 +882,19 @@ function roomPage(): string {
     }
   });
 
+  stream.addEventListener("room_closed", (event) => {
+    try {
+      const payload = JSON.parse(event.data);
+      handleRoomClosed(payload);
+    } catch {
+      showError("Received invalid room-close payload from server.");
+    }
+  });
+
   stream.addEventListener("error", () => {
-    showError("Realtime connection interrupted. Waiting for reconnection...");
+    if (!roomClosed) {
+      showError("Realtime connection interrupted. Waiting for reconnection...");
+    }
   });
 })();
 </script>`;
@@ -737,10 +909,13 @@ function roomPage(): string {
         <div class="result-row"><span>Room key</span> <code data-testid="room-code-value">------</code></div>
         <div class="result-row"><span>You are</span> <strong data-testid="room-player-value">-</strong></div>
         <div class="result-row"><span>Role</span> <strong data-testid="room-role-value">-</strong></div>
+        <div class="result-row"><span>Room state</span> <strong data-testid="room-status-value">waiting</strong></div>
         <div class="result-row"><span>Players connected</span> <strong data-testid="room-player-count">-</strong></div>
         <div class="result-row"><span>Last event</span> <strong data-testid="room-last-event">Waiting for sync...</strong></div>
         <ul class="roster-list" data-testid="room-live-roster"></ul>
       </section>
+      <button class="ghost" type="button" data-testid="start-game-submit">Start game</button>
+      <button class="ghost" type="button" data-testid="dissolve-room-submit">Dissolve room</button>
       <button class="ghost" type="button" data-testid="leave-room-submit">Leave room</button>
       <p class="inline-error" data-testid="room-live-error" hidden></p>
       <a class="alt-link" href="/" data-testid="back-lobby-link">← Back to lobby</a>

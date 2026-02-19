@@ -352,3 +352,64 @@ Next candidate features:
 
 Open risks/blockers:
 - UI e2e relied on chrome-devtools fallback because playwright-mcp and puppeteer-mcp are unavailable in this runtime.
+
+# Session 2026-02-20 00:10 CST
+Goal:
+- Implement F-006 host-only controls for starting game and dissolving room with graceful multi-client room shutdown.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: c9432f9f3c4d2e4450ba49101a5450186eae0ff3
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - frontend/src/dev-preview.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added room lifecycle status (`waiting`, `in-hand`, `dissolved`) and host-control APIs in room store.
+- Enforced host-only `startGame` and `dissolveRoom` operations with explicit typed error codes.
+- Enforced start-game player-count guard (2-9 connected players).
+- Blocked new joins and normal leaves once room transitions out of waiting state.
+- Added backend endpoints `POST /api/rooms/start` and `POST /api/rooms/dissolve` with status mapping for host-control errors.
+- Added SSE `start` roster event and `room_closed` event to disconnect room subscribers gracefully when host dissolves room.
+- Updated room UI with host-only Start/Dissolve controls and room-state display.
+- Updated room UI event handling for start and dissolve lifecycle transitions, including control lock behavior and graceful stream close handling.
+- Expanded backend tests for host-only start, start preconditions, post-start join blocking, and host-only dissolve semantics.
+- Flipped only F-006.passes from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend tests passed; backend includes F-006 host-control tests
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: UI e2e tool fallback order attempted
+- key outputs: playwright-mcp unavailable in current runtime toolset; puppeteer-mcp unavailable in current runtime toolset; fallback to chrome-devtools-mcp executed
+- commands: chrome-devtools multi-client automation with backend (127.0.0.1:4174) + frontend (127.0.0.1:5173)
+- key outputs: host created room `833524`; player joined from second page and both clients synchronized to playerCount=2; non-host start attempt via fetch returned `403` with code `HOST_ONLY_ACTION`; host start action transitioned both clients to `room state = in-hand` with start event text; host dissolve action published `room_closed`, host returned to lobby, player stayed on room page with `room state = dissolved`, playerCount=0, and controls disabled
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-006
+- key outputs: OK: only F-006.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- frontend/src/dev-preview.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-007
+
+Open risks/blockers:
+- UI e2e relied on chrome-devtools fallback because playwright-mcp and puppeteer-mcp are unavailable in this runtime.

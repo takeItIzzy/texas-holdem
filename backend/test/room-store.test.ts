@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   RoomCreationError,
+  RoomHostControlError,
   RoomJoinError,
   RoomLeaveError,
   createRoomStore
@@ -113,7 +114,7 @@ test("leave updates connected roster while preserving seat order and reuse", () 
 
   const created = roomStore.createRoom("Host");
   const p1 = roomStore.joinRoom("P1", created.roomCode);
-  const p2 = roomStore.joinRoom("P2", created.roomCode);
+  roomStore.joinRoom("P2", created.roomCode);
 
   const left = roomStore.leaveRoom(p1.joinedPlayerId, created.roomCode);
   assert.equal(left.playerCount, 2);
@@ -170,6 +171,79 @@ test("leave rejects host and unknown player", () => {
   assert.throws(() => roomStore.leaveRoom(created.hostPlayerId, created.roomCode), (error: unknown) => {
     assert.ok(error instanceof RoomLeaveError);
     assert.equal(error.code, "HOST_LEAVE_NOT_ALLOWED");
+    return true;
+  });
+});
+
+test("start game is host-only and requires between 2 and 9 connected players", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700003",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+
+  assert.throws(() => roomStore.startGame(created.hostPlayerId, created.roomCode), (error: unknown) => {
+    assert.ok(error instanceof RoomHostControlError);
+    assert.equal(error.code, "INVALID_PLAYER_COUNT_TO_START");
+    return true;
+  });
+
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+
+  assert.throws(() => roomStore.startGame(joined.joinedPlayerId, created.roomCode), (error: unknown) => {
+    assert.ok(error instanceof RoomHostControlError);
+    assert.equal(error.code, "HOST_ONLY_ACTION");
+    return true;
+  });
+
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(started.roomStatus, "in-hand");
+  assert.equal(started.playerCount, 2);
+  assert.equal(started.startedByDisplayName, "Host");
+
+  assert.throws(() => roomStore.joinRoom("Late", created.roomCode), (error: unknown) => {
+    assert.ok(error instanceof RoomJoinError);
+    assert.equal(error.code, "ROOM_NOT_JOINABLE");
+    return true;
+  });
+});
+
+test("host can dissolve room and disconnect remaining players", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700004",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+
+  assert.throws(() => roomStore.dissolveRoom(joined.joinedPlayerId, created.roomCode), (error: unknown) => {
+    assert.ok(error instanceof RoomHostControlError);
+    assert.equal(error.code, "HOST_ONLY_ACTION");
+    return true;
+  });
+
+  const dissolved = roomStore.dissolveRoom(created.hostPlayerId, created.roomCode);
+
+  assert.equal(dissolved.roomStatus, "dissolved");
+  assert.equal(dissolved.playerCount, 0);
+  assert.equal(dissolved.players.length, 2);
+  assert.equal(dissolved.players[0]?.isConnected, false);
+  assert.equal(dissolved.players[1]?.isConnected, false);
+  assert.equal(roomStore.hasRoom(created.roomCode), false);
+
+  assert.throws(() => roomStore.getRoster(created.roomCode), (error: unknown) => {
+    assert.ok(error instanceof RoomJoinError);
+    assert.equal(error.code, "ROOM_NOT_FOUND");
     return true;
   });
 });
