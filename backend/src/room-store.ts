@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 
 import {
+  type BlindConfig,
   createEmptyRoomState,
   type RoomStateSnapshot,
   type Street
@@ -12,6 +13,7 @@ const ROOM_CODE_ATTEMPT_LIMIT = 1_000;
 const DISPLAY_NAME_MAX_LENGTH = 24;
 const MAX_PLAYERS_PER_ROOM = 9;
 const MIN_PLAYERS_TO_START = 2;
+const MIN_BLIND_VALUE = 1;
 const PRIVATE_CARDS_PER_PLAYER = 2;
 const FLOP_CARD_COUNT = 3;
 const TURN_OR_RIVER_CARD_COUNT = 1;
@@ -69,6 +71,14 @@ export type RoomHostControlErrorCode =
   | "INVALID_PLAYER_COUNT_TO_START"
   | "ROOM_NOT_WAITING";
 
+export type RoomBlindConfigErrorCode =
+  | "ROOM_CODE_INVALID"
+  | "ROOM_NOT_FOUND"
+  | "ACTOR_NOT_FOUND"
+  | "HOST_ONLY_ACTION"
+  | "ROOM_NOT_WAITING"
+  | "BLIND_VALUE_INVALID";
+
 export type RoomHandStateErrorCode =
   | "ROOM_CODE_INVALID"
   | "ROOM_NOT_FOUND"
@@ -117,6 +127,15 @@ export class RoomHostControlError extends Error {
   }
 }
 
+export class RoomBlindConfigError extends Error {
+  readonly code: RoomBlindConfigErrorCode;
+
+  constructor(code: RoomBlindConfigErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 export class RoomHandStateError extends Error {
   readonly code: RoomHandStateErrorCode;
 
@@ -141,6 +160,13 @@ export interface RoomRosterSnapshot {
   street: Street;
   actingPlayerId: string | null;
   communityCards: CardCode[];
+  blindConfig: BlindConfig;
+  lockedBlindConfig: BlindConfig | null;
+  dealerButtonSeatIndex: number | null;
+  smallBlindPlayerId: string | null;
+  bigBlindPlayerId: string | null;
+  smallBlindAmountPosted: number;
+  bigBlindAmountPosted: number;
   expectedNextActions: HandExpectedAction[];
   playerCount: number;
   players: RoomRosterPlayer[];
@@ -171,6 +197,12 @@ export interface PlayerHandViewSnapshot {
 interface HandRuntime {
   deck: CardCode[];
   holeCardsByPlayerId: Map<string, CardCode[]>;
+  dealerButtonSeatIndex: number;
+  smallBlindPlayerId: string;
+  bigBlindPlayerId: string;
+  smallBlindAmountPosted: number;
+  bigBlindAmountPosted: number;
+  lockedBlindConfig: BlindConfig;
 }
 
 export interface RoomRecord {
@@ -181,6 +213,7 @@ export interface RoomRecord {
   status: RoomStatus;
   state: RoomStateSnapshot;
   handRuntime: HandRuntime | null;
+  dealerButtonSeatIndex: number | null;
 }
 
 export interface CreateRoomResult {
@@ -229,6 +262,12 @@ export interface RoomStore {
   createRoom(hostDisplayName: string): CreateRoomResult;
   joinRoom(playerDisplayName: string, roomCode: string): JoinRoomResult;
   leaveRoom(playerId: string, roomCode: string): LeaveRoomResult;
+  setBlindConfig(
+    actorPlayerId: string,
+    roomCode: string,
+    smallBlind: number,
+    bigBlind: number
+  ): RoomRosterSnapshot;
   startGame(actorPlayerId: string, roomCode: string): StartGameResult;
   advanceHandPhase(
     actorPlayerId: string,
@@ -329,6 +368,14 @@ function normalizeRoomCodeForHostAction(rawRoomCode: string): string {
   return roomCode;
 }
 
+function normalizeRoomCodeForBlindAction(rawRoomCode: string): string {
+  const roomCode = rawRoomCode.trim();
+  if (!/^\d{6}$/.test(roomCode)) {
+    throw new RoomBlindConfigError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
+  }
+  return roomCode;
+}
+
 function normalizeRoomCodeForHandAction(rawRoomCode: string): string {
   const roomCode = rawRoomCode.trim();
   if (!/^\d{6}$/.test(roomCode)) {
@@ -351,6 +398,38 @@ function normalizeExpectedStreet(rawStreet: string): HandStreet {
   }
 
   return street;
+}
+
+function copyBlindConfig(blindConfig: BlindConfig): BlindConfig {
+  return {
+    smallBlind: blindConfig.smallBlind,
+    bigBlind: blindConfig.bigBlind
+  };
+}
+
+function normalizeBlindConfig(smallBlind: number, bigBlind: number): BlindConfig {
+  if (!Number.isInteger(smallBlind) || !Number.isInteger(bigBlind)) {
+    throw new RoomBlindConfigError(
+      "BLIND_VALUE_INVALID",
+      "Blind values must be positive integers."
+    );
+  }
+
+  if (smallBlind < MIN_BLIND_VALUE || bigBlind < MIN_BLIND_VALUE) {
+    throw new RoomBlindConfigError(
+      "BLIND_VALUE_INVALID",
+      "Blind values must be at least 1 chip."
+    );
+  }
+
+  if (smallBlind > bigBlind) {
+    throw new RoomBlindConfigError(
+      "BLIND_VALUE_INVALID",
+      "Small blind must be less than or equal to big blind."
+    );
+  }
+
+  return { smallBlind, bigBlind };
 }
 
 function getExpectedNextActions(street: Street, roomStatus: RoomStatus): HandExpectedAction[] {
@@ -387,6 +466,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
   const roomsByCode = new Map<string, RoomRecord>();
 
   function buildRosterSnapshot(room: RoomRecord): RoomRosterSnapshot {
+    const runtime = room.handRuntime;
+
     return {
       roomCode: room.roomCode,
       roomStatus: room.status,
@@ -394,6 +475,13 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       street: room.state.street,
       actingPlayerId: room.state.actingPlayerId,
       communityCards: room.state.communityCards.map((card) => card as CardCode),
+      blindConfig: copyBlindConfig(room.state.blindConfig),
+      lockedBlindConfig: runtime ? copyBlindConfig(runtime.lockedBlindConfig) : null,
+      dealerButtonSeatIndex: room.dealerButtonSeatIndex,
+      smallBlindPlayerId: runtime?.smallBlindPlayerId ?? null,
+      bigBlindPlayerId: runtime?.bigBlindPlayerId ?? null,
+      smallBlindAmountPosted: runtime?.smallBlindAmountPosted ?? 0,
+      bigBlindAmountPosted: runtime?.bigBlindAmountPosted ?? 0,
       expectedNextActions: getExpectedNextActions(room.state.street, room.status),
       playerCount: room.state.players.filter((player) => player.isConnected).length,
       players: room.state.players.map((player) => ({
@@ -438,7 +526,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       createdAtMs: nowMs(),
       status: "waiting",
       state,
-      handRuntime: null
+      handRuntime: null,
+      dealerButtonSeatIndex: null
     };
 
     roomsByCode.set(roomCode, record);
@@ -542,13 +631,80 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       .sort((left, right) => left.seatIndex - right.seatIndex);
   }
 
+  function selectNextConnectedPlayerAfterSeat(
+    connected: RoomStateSnapshot["players"],
+    seatIndex: number
+  ): RoomStateSnapshot["players"][number] | null {
+    const next = connected.find((player) => player.seatIndex > seatIndex);
+    return next ?? connected[0] ?? null;
+  }
+
   function selectActingPlayerId(room: RoomRecord): string | null {
     const connected = getConnectedPlayersSorted(room);
-
     return connected[0]?.playerId ?? null;
   }
 
-  function initializeHandRuntime(room: RoomRecord): void {
+  function determineDealerSeatIndex(
+    room: RoomRecord,
+    connected: RoomStateSnapshot["players"]
+  ): number {
+    if (connected.length === 0) {
+      throw new RoomHostControlError("INVALID_PLAYER_COUNT_TO_START", "No connected players for dealer selection.");
+    }
+
+    if (room.dealerButtonSeatIndex === null) {
+      return connected[0]!.seatIndex;
+    }
+
+    const nextDealer = selectNextConnectedPlayerAfterSeat(connected, room.dealerButtonSeatIndex);
+    return nextDealer?.seatIndex ?? connected[0]!.seatIndex;
+  }
+
+  function getBlindPlayersForHand(
+    connected: RoomStateSnapshot["players"],
+    dealerSeatIndex: number
+  ): {
+    smallBlindPlayer: RoomStateSnapshot["players"][number];
+    bigBlindPlayer: RoomStateSnapshot["players"][number];
+  } {
+    const dealerIndex = connected.findIndex((player) => player.seatIndex === dealerSeatIndex);
+    if (dealerIndex < 0) {
+      throw new RoomHostControlError("INVALID_PLAYER_COUNT_TO_START", "Dealer seat is not active.");
+    }
+
+    if (connected.length === 2) {
+      return {
+        smallBlindPlayer: connected[dealerIndex]!,
+        bigBlindPlayer: connected[(dealerIndex + 1) % 2]!
+      };
+    }
+
+    return {
+      smallBlindPlayer: connected[(dealerIndex + 1) % connected.length]!,
+      bigBlindPlayer: connected[(dealerIndex + 2) % connected.length]!
+    };
+  }
+
+  function postBlind(player: RoomStateSnapshot["players"][number], requestedAmount: number): number {
+    const postedAmount = Math.min(player.chips, requestedAmount);
+    player.chips -= postedAmount;
+    if (player.chips === 0) {
+      player.isAllIn = true;
+    }
+    return postedAmount;
+  }
+
+  function initializeHandRuntime(
+    room: RoomRecord,
+    params: {
+      dealerButtonSeatIndex: number;
+      smallBlindPlayerId: string;
+      bigBlindPlayerId: string;
+      smallBlindAmountPosted: number;
+      bigBlindAmountPosted: number;
+      lockedBlindConfig: BlindConfig;
+    }
+  ): void {
     const connected = getConnectedPlayersSorted(room);
     const deck = createShuffledDeck();
     const holeCardsByPlayerId = new Map<string, CardCode[]>();
@@ -569,7 +725,13 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
 
     room.handRuntime = {
       deck,
-      holeCardsByPlayerId
+      holeCardsByPlayerId,
+      dealerButtonSeatIndex: params.dealerButtonSeatIndex,
+      smallBlindPlayerId: params.smallBlindPlayerId,
+      bigBlindPlayerId: params.bigBlindPlayerId,
+      smallBlindAmountPosted: params.smallBlindAmountPosted,
+      bigBlindAmountPosted: params.bigBlindAmountPosted,
+      lockedBlindConfig: copyBlindConfig(params.lockedBlindConfig)
     };
   }
 
@@ -594,6 +756,40 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     }
 
     return cards;
+  }
+
+  function setBlindConfig(
+    actorPlayerId: string,
+    roomCode: string,
+    smallBlind: number,
+    bigBlind: number
+  ): RoomRosterSnapshot {
+    const normalizedRoomCode = normalizeRoomCodeForBlindAction(roomCode);
+    const normalizedBlindConfig = normalizeBlindConfig(smallBlind, bigBlind);
+
+    const room = roomsByCode.get(normalizedRoomCode);
+    if (!room) {
+      throw new RoomBlindConfigError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    const actor = room.state.players.find((player) => player.playerId === actorPlayerId && player.isConnected);
+    if (!actor) {
+      throw new RoomBlindConfigError("ACTOR_NOT_FOUND", "Acting player is not active in this room.");
+    }
+
+    if (actor.playerId !== room.hostPlayerId) {
+      throw new RoomBlindConfigError("HOST_ONLY_ACTION", "Only host may configure blind values.");
+    }
+
+    if (room.status !== "waiting") {
+      throw new RoomBlindConfigError(
+        "ROOM_NOT_WAITING",
+        "Blind values can only be configured before the game starts."
+      );
+    }
+
+    room.state.blindConfig = normalizedBlindConfig;
+    return buildRosterSnapshot(room);
   }
 
   function startGame(actorPlayerId: string, roomCode: string): StartGameResult {
@@ -628,16 +824,40 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     room.status = "in-hand";
     room.state.handNumber += 1;
     room.state.street = "preflop";
-    room.state.pot = 0;
-    room.state.highestBet = 0;
     room.state.communityCards = [];
     room.handRuntime = null;
-    for (const player of room.state.players) {
+    const connectedPlayers = getConnectedPlayersSorted(room);
+    const dealerButtonSeatIndex = determineDealerSeatIndex(room, connectedPlayers);
+    room.dealerButtonSeatIndex = dealerButtonSeatIndex;
+
+    for (const player of connectedPlayers) {
       player.hasFolded = false;
       player.isAllIn = false;
     }
-    initializeHandRuntime(room);
-    room.state.actingPlayerId = selectActingPlayerId(room);
+
+    const { smallBlindPlayer, bigBlindPlayer } = getBlindPlayersForHand(connectedPlayers, dealerButtonSeatIndex);
+    const lockedBlindConfig = copyBlindConfig(room.state.blindConfig);
+    const smallBlindAmountPosted = postBlind(smallBlindPlayer, lockedBlindConfig.smallBlind);
+    const bigBlindAmountPosted = postBlind(bigBlindPlayer, lockedBlindConfig.bigBlind);
+
+    room.state.pot = smallBlindAmountPosted + bigBlindAmountPosted;
+    room.state.highestBet = Math.max(smallBlindAmountPosted, bigBlindAmountPosted);
+
+    initializeHandRuntime(room, {
+      dealerButtonSeatIndex,
+      smallBlindPlayerId: smallBlindPlayer.playerId,
+      bigBlindPlayerId: bigBlindPlayer.playerId,
+      smallBlindAmountPosted,
+      bigBlindAmountPosted,
+      lockedBlindConfig
+    });
+
+    if (connectedPlayers.length === 2) {
+      room.state.actingPlayerId = smallBlindPlayer.playerId;
+    } else {
+      const nextActor = selectNextConnectedPlayerAfterSeat(connectedPlayers, bigBlindPlayer.seatIndex);
+      room.state.actingPlayerId = nextActor?.playerId ?? null;
+    }
 
     const roster = buildRosterSnapshot(room);
 
@@ -703,6 +923,14 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     room.state.street = nextStreet;
     room.state.actingPlayerId =
       nextStreet === "showdown" || nextStreet === "complete" ? null : selectActingPlayerId(room);
+
+    if (nextStreet === "complete" && room.dealerButtonSeatIndex !== null) {
+      const connectedPlayers = getConnectedPlayersSorted(room);
+      const rotatedDealer = selectNextConnectedPlayerAfterSeat(connectedPlayers, room.dealerButtonSeatIndex);
+      if (rotatedDealer) {
+        room.dealerButtonSeatIndex = rotatedDealer.seatIndex;
+      }
+    }
 
     const roster = buildRosterSnapshot(room);
 
@@ -834,6 +1062,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     createRoom,
     joinRoom,
     leaveRoom,
+    setBlindConfig,
     startGame,
     advanceHandPhase,
     getPlayerHandView,

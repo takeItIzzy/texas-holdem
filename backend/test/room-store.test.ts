@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  RoomBlindConfigError,
   RoomCreationError,
   RoomHandStateError,
   RoomHostControlError,
@@ -210,16 +211,79 @@ test("start game is host-only and requires between 2 and 9 connected players", (
   assert.equal(started.handNumber, 1);
   assert.equal(started.street, "preflop");
   assert.equal(started.communityCards.length, 0);
+  assert.deepEqual(started.blindConfig, { smallBlind: 10, bigBlind: 20 });
+  assert.deepEqual(started.lockedBlindConfig, { smallBlind: 10, bigBlind: 20 });
+  assert.equal(started.dealerButtonSeatIndex, 0);
+  assert.equal(started.smallBlindPlayerId, created.hostPlayerId);
+  assert.equal(started.bigBlindPlayerId, joined.joinedPlayerId);
+  assert.equal(started.smallBlindAmountPosted, 10);
+  assert.equal(started.bigBlindAmountPosted, 20);
   assert.equal(started.actingPlayerId, created.hostPlayerId);
   assert.deepEqual(started.expectedNextActions, ["collect_preflop_actions", "advance_to_flop"]);
   assert.equal(started.playerCount, 2);
   assert.equal(started.startedByDisplayName, "Host");
+
+  const room = roomStore.getRoom(created.roomCode);
+  assert.equal(room?.state.pot, 30);
+  assert.equal(room?.state.highestBet, 20);
 
   assert.throws(() => roomStore.joinRoom("Late", created.roomCode), (error: unknown) => {
     assert.ok(error instanceof RoomJoinError);
     assert.equal(error.code, "ROOM_NOT_JOINABLE");
     return true;
   });
+});
+
+test("blind configuration is pre-game configurable, host-only, and locked once hand starts", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700009",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1"
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+
+  assert.throws(
+    () => roomStore.setBlindConfig(joined.joinedPlayerId, created.roomCode, 15, 30),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomBlindConfigError);
+      assert.equal(error.code, "HOST_ONLY_ACTION");
+      return true;
+    }
+  );
+
+  assert.throws(
+    () => roomStore.setBlindConfig(created.hostPlayerId, created.roomCode, 40, 20),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomBlindConfigError);
+      assert.equal(error.code, "BLIND_VALUE_INVALID");
+      return true;
+    }
+  );
+
+  const configured = roomStore.setBlindConfig(created.hostPlayerId, created.roomCode, 25, 50);
+  assert.deepEqual(configured.blindConfig, { smallBlind: 25, bigBlind: 50 });
+  assert.equal(configured.lockedBlindConfig, null);
+
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.deepEqual(started.blindConfig, { smallBlind: 25, bigBlind: 50 });
+  assert.deepEqual(started.lockedBlindConfig, { smallBlind: 25, bigBlind: 50 });
+  assert.equal(started.smallBlindAmountPosted, 25);
+  assert.equal(started.bigBlindAmountPosted, 50);
+
+  const room = roomStore.getRoom(created.roomCode);
+  assert.equal(room?.state.pot, 75);
+  assert.equal(room?.state.highestBet, 50);
+
+  assert.throws(
+    () => roomStore.setBlindConfig(created.hostPlayerId, created.roomCode, 5, 10),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomBlindConfigError);
+      assert.equal(error.code, "ROOM_NOT_WAITING");
+      return true;
+    }
+  );
 });
 
 test("start game shuffles one unique deck and deals two private cards per connected player", () => {
@@ -276,10 +340,16 @@ test("advance hand phase follows deterministic order and publishes next expected
   });
 
   const created = roomStore.createRoom("Host");
-  roomStore.joinRoom("P1", created.roomCode);
-  roomStore.joinRoom("P2", created.roomCode);
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
 
-  roomStore.startGame(created.hostPlayerId, created.roomCode);
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(started.dealerButtonSeatIndex, 0);
+  assert.equal(started.smallBlindPlayerId, p1.joinedPlayerId);
+  assert.equal(started.bigBlindPlayerId, p2.joinedPlayerId);
+  assert.equal(started.actingPlayerId, created.hostPlayerId);
+  assert.equal(started.smallBlindAmountPosted, 10);
+  assert.equal(started.bigBlindAmountPosted, 20);
 
   const flop = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop");
   assert.equal(flop.previousStreet, "preflop");
@@ -309,6 +379,7 @@ test("advance hand phase follows deterministic order and publishes next expected
   assert.equal(complete.previousStreet, "showdown");
   assert.equal(complete.street, "complete");
   assert.equal(complete.actingPlayerId, null);
+  assert.equal(complete.dealerButtonSeatIndex, 1);
   assert.deepEqual(complete.expectedNextActions, ["start_next_hand"]);
 
   const roster = roomStore.getRoster(created.roomCode);

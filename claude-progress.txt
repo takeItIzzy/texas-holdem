@@ -524,3 +524,62 @@ Next candidate features:
 
 Open risks/blockers:
 - Card visibility API currently exposes full hole cards for all players at showdown only; later showdown resolution (F-013) should align this payload with final winning-hand disclosure details.
+
+# Session 2026-02-20 00:45 CST
+Goal:
+- Implement F-009 dealer-button rotation, blind posting, and pre-game blind configuration lock behavior.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 6ebf3a6acfd8b955935f780928efd42539d4b53b
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added host-only pre-game blind configuration in room store (`setBlindConfig`) with validation for positive integer values and `smallBlind <= bigBlind`.
+- Enforced blind-config lock once hand starts by rejecting blind updates when room is no longer in waiting state.
+- Added dealer-button state tracking in room record and roster snapshots.
+- Added blind assignment logic at hand start:
+  - heads-up: dealer posts small blind, other player posts big blind
+  - 3+ players: small blind is next seat after dealer; big blind is next seat after small blind
+- Added blind posting deductions from player chips with all-in handling and updated pot/highestBet from posted blind amounts.
+- Added active-hand locked blind metadata and blind posting metadata to runtime and room snapshots.
+- Rotated dealer button to the next active seat when hand transitions to `complete`.
+- Added backend endpoint `POST /api/rooms/blinds` and expanded room error-to-status mapping for blind configuration errors.
+- Expanded backend tests for host-only pre-game blind configuration, lock-after-start behavior, blind posting correctness, and dealer rotation on hand completion.
+- Flipped only F-009.passes from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend tests passed; backend includes new blind/dealer tests
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: API e2e on backend `127.0.0.1:4174` (create -> join x2 -> non-host blinds reject -> host blinds set -> start -> attempt in-hand blind change -> advance to complete)
+- key outputs: non-host blind config rejected with `403/HOST_ONLY_ACTION`; host blind config set to `15/30`; start response showed `dealerButtonSeatIndex=0`, `smallBlindAmountPosted=15`, `bigBlindAmountPosted=30`, and locked blinds `15/30`; in-hand blind change rejected with `409/ROOM_NOT_WAITING`; complete-phase response showed rotated dealer seat `1`
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-009
+- key outputs: OK: only F-009.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-010
+
+Open risks/blockers:
+- Dealer rotation currently occurs at hand completion and is represented for the next hand seat; full next-hand chip-settlement/reset integration remains in later hand lifecycle features.

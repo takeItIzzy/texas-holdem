@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 
 import { BACKEND_BROADCAST_EVENTS } from "./contracts-consumer.ts";
 import {
+  RoomBlindConfigError,
   RoomCreationError,
   RoomHandStateError,
   RoomHostControlError,
@@ -121,6 +122,7 @@ function removeSubscriber(roomCode: string, res: ServerResponse): void {
 function mapRoomErrorToStatus(
   error:
     | RoomCreationError
+    | RoomBlindConfigError
     | RoomJoinError
     | RoomLeaveError
     | RoomHostControlError
@@ -145,6 +147,7 @@ function mapRoomErrorToStatus(
     EXPECTED_STREET_INVALID: 400,
     HAND_PHASE_OUT_OF_ORDER: 409,
     HAND_ALREADY_COMPLETE: 409,
+    BLIND_VALUE_INVALID: 400,
     ROOM_CODE_EXHAUSTED: 503
   };
 
@@ -292,6 +295,7 @@ const server = createServer(async (req, res) => {
         "/api/rooms",
         "/api/rooms/join",
         "/api/rooms/leave",
+        "/api/rooms/blinds",
         "/api/rooms/start",
         "/api/rooms/advance-phase",
         "/api/rooms/dissolve"
@@ -366,6 +370,39 @@ const server = createServer(async (req, res) => {
             eventType: "leave",
             changedPlayerId: result.leftPlayerId,
             changedDisplayName: result.leftDisplayName
+          });
+          return;
+        }
+
+        if (url.pathname === "/api/rooms/blinds") {
+          const { actorPlayerId, roomCode, smallBlind, bigBlind } = body as {
+            actorPlayerId?: unknown;
+            roomCode?: unknown;
+            smallBlind?: unknown;
+            bigBlind?: unknown;
+          };
+
+          if (typeof actorPlayerId !== "string") {
+            sendJson(res, 400, { error: "actorPlayerId must be a string." }, true);
+            return;
+          }
+
+          if (typeof roomCode !== "string") {
+            sendJson(res, 400, { error: "roomCode must be a string." }, true);
+            return;
+          }
+
+          if (typeof smallBlind !== "number" || typeof bigBlind !== "number") {
+            sendJson(res, 400, { error: "smallBlind and bigBlind must be numbers." }, true);
+            return;
+          }
+
+          const result = roomStore.setBlindConfig(actorPlayerId, roomCode, smallBlind, bigBlind);
+          sendJson(res, 200, result, true);
+          publishRosterEvent({
+            roomCode: result.roomCode,
+            eventType: "sync",
+            changedPlayerId: actorPlayerId
           });
           return;
         }
@@ -459,6 +496,7 @@ const server = createServer(async (req, res) => {
       } catch (error) {
         if (
           error instanceof RoomCreationError ||
+          error instanceof RoomBlindConfigError ||
           error instanceof RoomJoinError ||
           error instanceof RoomLeaveError ||
           error instanceof RoomHostControlError ||
