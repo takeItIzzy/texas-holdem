@@ -780,6 +780,12 @@ ${renderApiBaseScript()}
   const playerCountValue = document.querySelector('[data-testid="room-player-count"]');
   const eventValue = document.querySelector('[data-testid="room-last-event"]');
   const rosterList = document.querySelector('[data-testid="room-live-roster"]');
+  const blindConfigCard = document.querySelector('[data-testid="blind-config-card"]');
+  const blindCurrentValue = document.querySelector('[data-testid="blind-current-value"]');
+  const blindSmallInput = document.querySelector('[data-testid="blind-small-input"]');
+  const blindBigInput = document.querySelector('[data-testid="blind-big-input"]');
+  const blindApplyButton = document.querySelector('[data-testid="blind-apply-submit"]');
+  const blindConfigHelp = document.querySelector('[data-testid="blind-config-help"]');
   const streetValue = document.querySelector('[data-testid="table-street-value"]');
   const turnValue = document.querySelector('[data-testid="table-turn-value"]');
   const potValue = document.querySelector('[data-testid="table-pot-value"]');
@@ -803,6 +809,8 @@ ${renderApiBaseScript()}
   let stream = null;
   let roomClosed = false;
   let actionInFlight = false;
+  let blindConfigInFlight = false;
+  let blindInputsDirty = false;
   let latestRoster = null;
   let latestHandView = null;
 
@@ -900,6 +908,102 @@ ${renderApiBaseScript()}
     }
     if (dissolveButton instanceof HTMLButtonElement) {
       dissolveButton.hidden = activeRole !== "host";
+    }
+    if (blindConfigCard instanceof HTMLElement) {
+      blindConfigCard.hidden = activeRole !== "host";
+    }
+  };
+
+  const formatBlindSummary = (smallBlind, bigBlind) => {
+    return "SB " + String(smallBlind) + " / BB " + String(bigBlind);
+  };
+
+  const parseBlindInput = (inputElement) => {
+    if (!(inputElement instanceof HTMLInputElement)) {
+      return null;
+    }
+
+    const raw = inputElement.value.trim();
+    if (raw.length === 0) {
+      return null;
+    }
+
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return null;
+    }
+
+    return parsed;
+  };
+
+  const syncBlindConfigControls = () => {
+    if (!(blindConfigCard instanceof HTMLElement)) {
+      return;
+    }
+
+    const isHost = activeRole === "host";
+    blindConfigCard.hidden = !isHost;
+    if (!isHost) {
+      return;
+    }
+
+    const blindConfig =
+      latestRoster &&
+      latestRoster.blindConfig &&
+      typeof latestRoster.blindConfig.smallBlind === "number" &&
+      typeof latestRoster.blindConfig.bigBlind === "number"
+        ? latestRoster.blindConfig
+        : { smallBlind: 10, bigBlind: 20 };
+
+    if (blindCurrentValue) {
+      blindCurrentValue.textContent = formatBlindSummary(blindConfig.smallBlind, blindConfig.bigBlind);
+    }
+
+    if (blindSmallInput instanceof HTMLInputElement && (!blindInputsDirty || blindConfigInFlight)) {
+      blindSmallInput.value = String(blindConfig.smallBlind);
+    }
+
+    if (blindBigInput instanceof HTMLInputElement && (!blindInputsDirty || blindConfigInFlight)) {
+      blindBigInput.value = String(blindConfig.bigBlind);
+    }
+
+    const roomStatus =
+      latestRoster && typeof latestRoster.roomStatus === "string" ? latestRoster.roomStatus : "waiting";
+    const hasRoster = !!latestRoster;
+    const canConfigure =
+      hasRoster &&
+      !roomClosed &&
+      !actionInFlight &&
+      !blindConfigInFlight &&
+      roomStatus === "waiting" &&
+      isHost;
+
+    if (blindSmallInput instanceof HTMLInputElement) {
+      blindSmallInput.disabled = !canConfigure;
+    }
+    if (blindBigInput instanceof HTMLInputElement) {
+      blindBigInput.disabled = !canConfigure;
+    }
+    if (blindApplyButton instanceof HTMLButtonElement) {
+      blindApplyButton.disabled = !canConfigure;
+      blindApplyButton.textContent = blindConfigInFlight
+        ? "Applying..."
+        : "Apply blind values";
+    }
+
+    if (blindConfigHelp) {
+      if (roomClosed) {
+        blindConfigHelp.textContent = "Room is closed.";
+      } else if (!hasRoster) {
+        blindConfigHelp.textContent = "Waiting for room sync before blind configuration.";
+      } else if (roomStatus !== "waiting") {
+        blindConfigHelp.textContent = "Blind values are locked after the hand starts.";
+      } else if (blindConfigInFlight) {
+        blindConfigHelp.textContent = "Applying blind values...";
+      } else {
+        blindConfigHelp.textContent =
+          "Host-only setup: set positive integer blinds where small blind <= big blind.";
+      }
     }
   };
 
@@ -1089,6 +1193,15 @@ ${renderApiBaseScript()}
         button.disabled = disabled;
       }
     }
+    if (blindSmallInput instanceof HTMLInputElement) {
+      blindSmallInput.disabled = disabled;
+    }
+    if (blindBigInput instanceof HTMLInputElement) {
+      blindBigInput.disabled = disabled;
+    }
+    if (blindApplyButton instanceof HTMLButtonElement) {
+      blindApplyButton.disabled = disabled;
+    }
   };
 
   const parseAmountInput = () => {
@@ -1250,6 +1363,7 @@ ${renderApiBaseScript()}
     const players = payload && Array.isArray(payload.players) ? payload.players : [];
     renderRoster(players);
     renderTable();
+    syncBlindConfigControls();
     syncActionControls();
 
     const selfEntry = players.find(
@@ -1265,6 +1379,7 @@ ${renderApiBaseScript()}
         activeRole = nextRole;
         setRoleLabel();
         applyRoleControls();
+        syncBlindConfigControls();
         writeSessionToUrl();
       }
     }
@@ -1512,6 +1627,76 @@ ${renderApiBaseScript()}
     }
   };
 
+  const applyBlindConfig = async () => {
+    if (roomClosed || activeRole !== "host") {
+      return;
+    }
+
+    if (!latestRoster || latestRoster.roomStatus !== "waiting") {
+      showError("Blind values can only be changed before the hand starts.");
+      syncBlindConfigControls();
+      return;
+    }
+
+    const smallBlind = parseBlindInput(blindSmallInput);
+    const bigBlind = parseBlindInput(blindBigInput);
+
+    if (smallBlind === null || bigBlind === null) {
+      showError("Blind values must be positive integers.");
+      syncBlindConfigControls();
+      return;
+    }
+
+    if (smallBlind > bigBlind) {
+      showError("Small blind must be less than or equal to big blind.");
+      syncBlindConfigControls();
+      return;
+    }
+
+    blindConfigInFlight = true;
+    clearError();
+    syncBlindConfigControls();
+
+    try {
+      const response = await fetch(apiBaseUrl + "/api/rooms/blinds", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          roomCode,
+          actorPlayerId: activePlayerId,
+          smallBlind,
+          bigBlind
+        })
+      });
+
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch {
+        payload = {};
+      }
+
+      if (!response.ok) {
+        const fallbackMessage = "Unable to update blind values.";
+        const message =
+          payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
+        throw new Error(message);
+      }
+
+      applyRosterPayload(payload);
+      blindInputsDirty = false;
+      setEventMessage("Blind values updated.");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unexpected blind-config error.";
+      showError(message);
+    } finally {
+      blindConfigInFlight = false;
+      syncBlindConfigControls();
+    }
+  };
+
   if (!/^\\d{6}$/.test(roomCode)) {
     showError("Room key is missing or invalid.");
     setControlsDisabled(true);
@@ -1534,11 +1719,32 @@ ${renderApiBaseScript()}
   applyRoleControls();
   setStatus("waiting");
   renderTable();
+  syncBlindConfigControls();
   syncActionControls();
 
   if (actionAmountInput instanceof HTMLInputElement) {
     actionAmountInput.addEventListener("input", () => {
       syncActionControls();
+    });
+  }
+
+  if (blindSmallInput instanceof HTMLInputElement) {
+    blindSmallInput.addEventListener("input", () => {
+      blindInputsDirty = true;
+      syncBlindConfigControls();
+    });
+  }
+
+  if (blindBigInput instanceof HTMLInputElement) {
+    blindBigInput.addEventListener("input", () => {
+      blindInputsDirty = true;
+      syncBlindConfigControls();
+    });
+  }
+
+  if (blindApplyButton instanceof HTMLButtonElement) {
+    blindApplyButton.addEventListener("click", async () => {
+      await applyBlindConfig();
     });
   }
 
@@ -1772,6 +1978,29 @@ ${renderApiBaseScript()}
         <div class="result-row"><span>Players connected</span> <strong data-testid="room-player-count">-</strong></div>
         <div class="result-row"><span>Last event</span> <strong data-testid="room-last-event">Waiting for sync...</strong></div>
         <ul class="roster-list" data-testid="room-live-roster"></ul>
+      </section>
+
+      <section class="result-card" data-testid="blind-config-card">
+        <h2>Blind setup</h2>
+        <div class="result-row"><span>Current blinds</span> <strong data-testid="blind-current-value">SB 10 / BB 20</strong></div>
+        <div class="action-row">
+          <input
+            type="number"
+            min="1"
+            inputmode="numeric"
+            placeholder="Small blind"
+            data-testid="blind-small-input"
+          />
+          <input
+            type="number"
+            min="1"
+            inputmode="numeric"
+            placeholder="Big blind"
+            data-testid="blind-big-input"
+          />
+        </div>
+        <button class="ghost" type="button" data-testid="blind-apply-submit">Apply blind values</button>
+        <p class="tip" data-testid="blind-config-help">Host-only setup: set positive integer blinds where small blind &lt;= big blind.</p>
       </section>
 
       <section class="table-card" data-testid="inhand-table-card">

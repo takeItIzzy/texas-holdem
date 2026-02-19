@@ -1671,3 +1671,66 @@ Next candidate features:
 
 Open risks/blockers:
 - Local port binding in this sandbox still requires escalation for baseline/dev server checks.
+
+# Session 2026-02-20 05:20 CST
+Goal:
+- Complete F-023 host blind configuration UI and verify lock behavior after hand start.
+
+Current baseline check:
+- init.sh: pass (with sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: f796caeefd0f3f361d8dcb90245dff4255c9b84c
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added host-only blind setup card to room UI (`small blind`, `big blind`, apply button, status/help text).
+- Wired host blind setup to backend `/api/rooms/blinds` endpoint with client-side validation:
+  - positive integer requirement,
+  - coherent constraint (`smallBlind <= bigBlind`).
+- Added lock-state handling in UI when room leaves `waiting` state (inputs/button disabled and lock message shown).
+- Ensured non-host clients do not see blind setup controls.
+- Flipped only `F-023.passes` from `false` to `true`.
+
+Verification evidence:
+- commands: UI e2e tool fallback order attempted
+- key outputs:
+  - playwright-mcp unavailable in current runtime toolset
+  - puppeteer-mcp unavailable in current runtime toolset
+  - chrome-devtools-mcp succeeded for F-023 flow on `http://127.0.0.1:5173`
+- commands: chrome-devtools-mcp blind config flow
+- key outputs:
+  - host page rendered blind setup controls (`Current blinds`, `Small blind`, `Big blind`, `Apply blind values`)
+  - non-host page did not render blind setup section (host-only exposure confirmed)
+  - invalid coherent config rejected in UI (`Small blind must be less than or equal to big blind.`)
+  - non-positive config rejected in UI (`Blind values must be positive integers.`)
+  - valid host update (`25/50`) applied and reflected in summary (`SB 25 / BB 50`)
+  - after start, blind controls became disabled with lock message (`Blind values are locked after the hand starts.`)
+  - in-hand pot reflected configured blinds (`Pot = 75`, posted bets `25/50`)
+  - direct post-start backend blind update attempt returned `409 ROOM_NOT_WAITING`
+- commands: npm run test
+- key outputs: shared/backend/frontend test suites all passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-023
+- key outputs: OK: only F-023.passes changed from false to true
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- frontend/src/dev-preview.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-025
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires escalation for baseline/dev server checks.
