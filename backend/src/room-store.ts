@@ -238,6 +238,11 @@ export interface RoomRosterPlayer {
   seatIndex: number;
   isHost: boolean;
   isConnected: boolean;
+  chips: number;
+  hasFolded: boolean;
+  isAllIn: boolean;
+  currentBet: number;
+  totalContribution: number;
 }
 
 export interface PotBreakdown {
@@ -307,6 +312,9 @@ export interface PlayerHandViewPlayer {
   displayName: string;
   seatIndex: number;
   isConnected: boolean;
+  chips: number;
+  hasFolded: boolean;
+  isAllIn: boolean;
   isSelf: boolean;
   holeCards: CardCode[] | null;
   hiddenHoleCardCount: number;
@@ -860,7 +868,12 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         displayName: player.displayName,
         seatIndex: player.seatIndex,
         isHost: player.playerId === room.hostPlayerId,
-        isConnected: player.isConnected
+        isConnected: player.isConnected,
+        chips: player.chips,
+        hasFolded: player.hasFolded,
+        isAllIn: player.isAllIn,
+        currentBet: currentBetByPlayerId[player.playerId] ?? 0,
+        totalContribution: totalContributionByPlayerId[player.playerId] ?? 0
       }))
     };
   }
@@ -2248,6 +2261,9 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
             displayName: player.displayName,
             seatIndex: player.seatIndex,
             isConnected: player.isConnected,
+            chips: player.chips,
+            hasFolded: player.hasFolded,
+            isAllIn: player.isAllIn,
             isSelf: true,
             holeCards: [...playerCards],
             hiddenHoleCardCount: 0
@@ -2260,6 +2276,9 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
             displayName: player.displayName,
             seatIndex: player.seatIndex,
             isConnected: player.isConnected,
+            chips: player.chips,
+            hasFolded: player.hasFolded,
+            isAllIn: player.isAllIn,
             isSelf: false,
             holeCards: [...playerCards],
             hiddenHoleCardCount: 0
@@ -2271,6 +2290,9 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
           displayName: player.displayName,
           seatIndex: player.seatIndex,
           isConnected: player.isConnected,
+          chips: player.chips,
+          hasFolded: player.hasFolded,
+          isAllIn: player.isAllIn,
           isSelf: false,
           holeCards: null,
           hiddenHoleCardCount: playerCards.length

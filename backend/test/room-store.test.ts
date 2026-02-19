@@ -831,6 +831,16 @@ test("start game is host-only and requires between 2 and 9 connected players", (
   assert.deepEqual(started.expectedNextActions, ["collect_preflop_actions", "advance_to_flop"]);
   assert.equal(started.playerCount, 2);
   assert.equal(started.startedByDisplayName, "Host");
+  const startedHost = started.players.find((player) => player.playerId === created.hostPlayerId);
+  const startedP1 = started.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.equal(startedHost?.chips, 990);
+  assert.equal(startedP1?.chips, 980);
+  assert.equal(startedHost?.currentBet, 10);
+  assert.equal(startedP1?.currentBet, 20);
+  assert.equal(startedHost?.totalContribution, 10);
+  assert.equal(startedP1?.totalContribution, 20);
+  assert.equal(startedHost?.hasFolded, false);
+  assert.equal(startedP1?.isAllIn, false);
 
   const room = roomStore.getRoom(created.roomCode);
   assert.equal(room?.state.pot, 30);

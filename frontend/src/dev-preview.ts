@@ -234,6 +234,138 @@ button[disabled] {
   margin: 0.28rem 0;
   font-size: 0.88rem;
 }
+.street-pill {
+  display: inline-block;
+  border-radius: 999px;
+  background: #e7f3eb;
+  color: #1b5f43;
+  padding: 0.25rem 0.62rem;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.table-card {
+  margin-top: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  background: linear-gradient(180deg, #103f2f, #0e3125);
+  color: #ecfff6;
+  padding: 0.78rem;
+}
+.table-card h2 {
+  margin: 0 0 0.55rem;
+  font-size: 0.98rem;
+}
+.table-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  font-size: 0.86rem;
+}
+.table-row strong {
+  color: #b7f0d4;
+}
+.card-strip {
+  margin-top: 0.6rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.36rem;
+}
+.playing-card {
+  border-radius: 0.48rem;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #f6fff9;
+  color: #14211c;
+  min-width: 2rem;
+  text-align: center;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 0.24rem 0.36rem;
+  font-size: 0.82rem;
+}
+.playing-card--hidden {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ddf5e8;
+}
+.seat-grid {
+  margin-top: 0.62rem;
+  display: grid;
+  gap: 0.48rem;
+}
+.seat-item {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 0.7rem;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 0.5rem 0.58rem;
+}
+.seat-item--self {
+  border-color: rgba(183, 240, 212, 0.7);
+  background: rgba(183, 240, 212, 0.12);
+}
+.seat-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.55rem;
+  align-items: center;
+  font-size: 0.84rem;
+}
+.seat-meta {
+  margin-top: 0.25rem;
+  font-size: 0.78rem;
+  color: #cfe9dc;
+}
+.action-card {
+  margin-top: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  background: #f9fdfb;
+  padding: 0.7rem;
+}
+.action-card h2 {
+  margin: 0 0 0.45rem;
+  font-size: 0.95rem;
+}
+.action-help {
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.action-row {
+  margin-top: 0.58rem;
+  display: flex;
+  gap: 0.46rem;
+}
+.action-row input {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  padding: 0.58rem 0.62rem;
+  font-size: 0.9rem;
+}
+.action-grid {
+  margin-top: 0.58rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.action-btn {
+  border: 1px solid var(--line);
+  border-radius: 0.66rem;
+  background: #f4fbf7;
+  color: #15563d;
+  padding: 0.5rem 0.45rem;
+  font-size: 0.82rem;
+}
+.action-btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.action-btn[disabled] {
+  opacity: 0.55;
+}
 .ghost {
   margin-top: 0.75rem;
   width: 100%;
@@ -628,13 +760,31 @@ ${renderApiBaseScript()}
   const playerCountValue = document.querySelector('[data-testid="room-player-count"]');
   const eventValue = document.querySelector('[data-testid="room-last-event"]');
   const rosterList = document.querySelector('[data-testid="room-live-roster"]');
+  const streetValue = document.querySelector('[data-testid="table-street-value"]');
+  const turnValue = document.querySelector('[data-testid="table-turn-value"]');
+  const potValue = document.querySelector('[data-testid="table-pot-value"]');
+  const communityCards = document.querySelector('[data-testid="table-community-cards"]');
+  const holeCards = document.querySelector('[data-testid="table-hole-cards"]');
+  const seatGrid = document.querySelector('[data-testid="table-seat-grid"]');
+  const actionHelp = document.querySelector('[data-testid="action-bar-help"]');
+  const actionAmountInput = document.querySelector('[data-testid="action-amount-input"]');
+  const foldButton = document.querySelector('[data-testid="action-fold"]');
+  const checkButton = document.querySelector('[data-testid="action-check"]');
+  const callButton = document.querySelector('[data-testid="action-call"]');
+  const betButton = document.querySelector('[data-testid="action-bet"]');
+  const raiseButton = document.querySelector('[data-testid="action-raise"]');
+  const allInButton = document.querySelector('[data-testid="action-all-in"]');
   const errorBox = document.querySelector('[data-testid="room-live-error"]');
   const startButton = document.querySelector('[data-testid="start-game-submit"]');
   const dissolveButton = document.querySelector('[data-testid="dissolve-room-submit"]');
   const leaveButton = document.querySelector('[data-testid="leave-room-submit"]');
+  const actionButtons = [foldButton, checkButton, callButton, betButton, raiseButton, allInButton];
 
   let stream = null;
   let roomClosed = false;
+  let actionInFlight = false;
+  let latestRoster = null;
+  let latestHandView = null;
 
   const showError = (message) => {
     if (!errorBox) {
@@ -665,6 +815,56 @@ ${renderApiBaseScript()}
     statusValue.textContent = typeof status === "string" && status.length > 0 ? status : "waiting";
   };
 
+  const formatStreet = (street) => {
+    if (typeof street !== "string" || street.length === 0) {
+      return "lobby";
+    }
+    return street.replaceAll("-", " ").toUpperCase();
+  };
+
+  const formatCard = (card) => {
+    if (typeof card !== "string" || card.length < 2) {
+      return "--";
+    }
+    const suit = card.slice(-1).toUpperCase();
+    const rawRank = card.slice(0, -1).toUpperCase();
+    const rank = rawRank === "T" ? "10" : rawRank;
+    return rank + suit;
+  };
+
+  const setCardStrip = (container, cards, hiddenCount) => {
+    if (!(container instanceof HTMLElement)) {
+      return;
+    }
+    container.innerHTML = "";
+
+    const normalizedCards = Array.isArray(cards)
+      ? cards.filter((entry) => typeof entry === "string")
+      : [];
+
+    if (normalizedCards.length === 0 && hiddenCount <= 0) {
+      const placeholder = document.createElement("span");
+      placeholder.className = "playing-card playing-card--hidden";
+      placeholder.textContent = "--";
+      container.appendChild(placeholder);
+      return;
+    }
+
+    for (const card of normalizedCards) {
+      const token = document.createElement("span");
+      token.className = "playing-card";
+      token.textContent = formatCard(card);
+      container.appendChild(token);
+    }
+
+    for (let index = 0; index < hiddenCount; index += 1) {
+      const token = document.createElement("span");
+      token.className = "playing-card playing-card--hidden";
+      token.textContent = "??";
+      container.appendChild(token);
+    }
+  };
+
   const setRoleLabel = () => {
     if (roleValue) {
       roleValue.textContent = activeRole === "host" ? "Host" : "Player";
@@ -692,6 +892,78 @@ ${renderApiBaseScript()}
       role: activeRole
     });
     window.history.replaceState({}, "", "/room?" + nextParams.toString());
+  };
+
+  const renderSeatGrid = (players) => {
+    if (!(seatGrid instanceof HTMLElement)) {
+      return;
+    }
+
+    seatGrid.innerHTML = "";
+    const normalizedPlayers =
+      Array.isArray(players) && players.length > 0
+        ? players
+            .filter((entry) => entry && typeof entry === "object")
+            .slice()
+            .sort((a, b) => {
+              const seatA = typeof a.seatIndex === "number" ? a.seatIndex : 999;
+              const seatB = typeof b.seatIndex === "number" ? b.seatIndex : 999;
+              return seatA - seatB;
+            })
+        : [];
+
+    for (const entry of normalizedPlayers) {
+      const item = document.createElement("div");
+      item.className = "seat-item";
+      if (entry.playerId === activePlayerId) {
+        item.className += " seat-item--self";
+      }
+
+      const seatIndex = typeof entry.seatIndex === "number" ? entry.seatIndex : -1;
+      const seatLabel = seatIndex >= 0 ? "Seat " + String(seatIndex + 1) : "Seat ?";
+      const playerName = typeof entry.displayName === "string" ? entry.displayName : "Unknown";
+      const hostSuffix = entry.isHost === true ? " (host)" : "";
+      const disconnected = entry.isConnected === false ? " [left]" : "";
+
+      const chips = typeof entry.chips === "number" ? entry.chips : 0;
+      const currentBet = typeof entry.currentBet === "number" ? entry.currentBet : 0;
+      const totalContribution =
+        typeof entry.totalContribution === "number" ? entry.totalContribution : 0;
+
+      let statusSuffix = "";
+      if (entry.hasFolded === true) {
+        statusSuffix = " folded";
+      } else if (entry.isAllIn === true) {
+        statusSuffix = " all-in";
+      }
+
+      const head = document.createElement("div");
+      head.className = "seat-head";
+      head.innerHTML =
+        "<strong>" +
+        seatLabel +
+        ": " +
+        playerName +
+        hostSuffix +
+        disconnected +
+        "</strong>" +
+        "<strong>" +
+        String(chips) +
+        " chips</strong>";
+
+      const meta = document.createElement("div");
+      meta.className = "seat-meta";
+      meta.textContent =
+        "Bet: " +
+        String(currentBet) +
+        " | Total: " +
+        String(totalContribution) +
+        (statusSuffix ? " |" + statusSuffix : "");
+
+      item.appendChild(head);
+      item.appendChild(meta);
+      seatGrid.appendChild(item);
+    }
   };
 
   const renderRoster = (players) => {
@@ -726,6 +998,59 @@ ${renderApiBaseScript()}
     }
   };
 
+  const renderTable = () => {
+    if (streetValue) {
+      const street = latestRoster && typeof latestRoster.street === "string" ? latestRoster.street : "lobby";
+      streetValue.textContent = formatStreet(street);
+    }
+
+    if (potValue) {
+      const pot = latestRoster && typeof latestRoster.pot === "number" ? latestRoster.pot : 0;
+      potValue.textContent = String(pot);
+    }
+
+    if (turnValue) {
+      if (!latestRoster || !Array.isArray(latestRoster.players)) {
+        turnValue.textContent = "Waiting for players";
+      } else if (typeof latestRoster.actingPlayerId === "string") {
+        const actor = latestRoster.players.find(
+          (entry) =>
+            entry &&
+            typeof entry === "object" &&
+            typeof entry.playerId === "string" &&
+            entry.playerId === latestRoster.actingPlayerId
+        );
+        if (actor && typeof actor.displayName === "string") {
+          turnValue.textContent = actor.displayName;
+        } else {
+          turnValue.textContent = "Seat action";
+        }
+      } else {
+        turnValue.textContent = "No active turn";
+      }
+    }
+
+    const community = latestRoster && Array.isArray(latestRoster.communityCards)
+      ? latestRoster.communityCards
+      : [];
+    setCardStrip(communityCards, community, 0);
+
+    if (
+      latestHandView &&
+      Array.isArray(latestHandView.holeCards) &&
+      (latestRoster && latestRoster.roomStatus === "in-hand")
+    ) {
+      setCardStrip(holeCards, latestHandView.holeCards, 0);
+    } else if (latestRoster && latestRoster.roomStatus === "in-hand") {
+      setCardStrip(holeCards, [], 2);
+    } else {
+      setCardStrip(holeCards, [], 0);
+    }
+
+    const players = latestRoster && Array.isArray(latestRoster.players) ? latestRoster.players : [];
+    renderSeatGrid(players);
+  };
+
   const setControlsDisabled = (disabled) => {
     if (startButton instanceof HTMLButtonElement) {
       startButton.disabled = disabled;
@@ -736,9 +1061,146 @@ ${renderApiBaseScript()}
     if (leaveButton instanceof HTMLButtonElement) {
       leaveButton.disabled = disabled;
     }
+    if (actionAmountInput instanceof HTMLInputElement) {
+      actionAmountInput.disabled = disabled;
+    }
+    for (const button of actionButtons) {
+      if (button instanceof HTMLButtonElement) {
+        button.disabled = disabled;
+      }
+    }
+  };
+
+  const parseAmountInput = () => {
+    if (!(actionAmountInput instanceof HTMLInputElement)) {
+      return null;
+    }
+    const raw = actionAmountInput.value.trim();
+    if (raw.length === 0) {
+      return null;
+    }
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return null;
+    }
+    return parsed;
+  };
+
+  const syncActionControls = () => {
+    const disableActionControls = (disabled) => {
+      for (const button of actionButtons) {
+        if (button instanceof HTMLButtonElement) {
+          button.disabled = disabled;
+        }
+      }
+      if (actionAmountInput instanceof HTMLInputElement) {
+        actionAmountInput.disabled = disabled;
+      }
+    };
+
+    if (roomClosed || actionInFlight || !latestRoster) {
+      disableActionControls(true);
+      if (actionHelp) {
+        actionHelp.textContent = roomClosed
+          ? "Room is closed."
+          : "Waiting for room sync before actions.";
+      }
+      return;
+    }
+
+    const players = Array.isArray(latestRoster.players) ? latestRoster.players : [];
+    const self = players.find(
+      (entry) =>
+        entry &&
+        typeof entry === "object" &&
+        typeof entry.playerId === "string" &&
+        entry.playerId === activePlayerId
+    );
+
+    if (!self || latestRoster.roomStatus !== "in-hand") {
+      disableActionControls(true);
+      if (actionHelp) {
+        actionHelp.textContent = "Action bar enables once the hand starts.";
+      }
+      return;
+    }
+
+    const highestBet =
+      latestRoster && typeof latestRoster.highestBet === "number" ? latestRoster.highestBet : 0;
+    const minimumRaiseAmount =
+      latestRoster && typeof latestRoster.minimumRaiseAmount === "number"
+        ? latestRoster.minimumRaiseAmount
+        : 0;
+    const currentBet = typeof self.currentBet === "number" ? self.currentBet : 0;
+    const chips = typeof self.chips === "number" ? self.chips : 0;
+    const toCall = Math.max(0, highestBet - currentBet);
+    const amountInput = parseAmountInput();
+    const isActorsTurn =
+      typeof latestRoster.actingPlayerId === "string" && latestRoster.actingPlayerId === activePlayerId;
+    const canAct =
+      isActorsTurn && self.isConnected !== false && self.hasFolded !== true && self.isAllIn !== true;
+
+    const minimumBetTarget = Math.max(minimumRaiseAmount, 1);
+    const maximumTarget = currentBet + chips;
+    const minimumRaiseTarget = highestBet + minimumRaiseAmount;
+
+    const canBetTarget =
+      amountInput !== null &&
+      highestBet === 0 &&
+      amountInput >= minimumBetTarget &&
+      amountInput > currentBet &&
+      amountInput <= maximumTarget;
+    const canRaiseTarget =
+      amountInput !== null &&
+      highestBet > 0 &&
+      amountInput >= minimumRaiseTarget &&
+      amountInput > highestBet &&
+      amountInput <= maximumTarget;
+
+    if (foldButton instanceof HTMLButtonElement) {
+      foldButton.disabled = !canAct;
+    }
+    if (checkButton instanceof HTMLButtonElement) {
+      checkButton.disabled = !canAct || toCall > 0;
+    }
+    if (callButton instanceof HTMLButtonElement) {
+      callButton.disabled = !canAct || toCall <= 0 || chips <= 0;
+    }
+    if (betButton instanceof HTMLButtonElement) {
+      betButton.disabled = !canAct || !canBetTarget;
+    }
+    if (raiseButton instanceof HTMLButtonElement) {
+      raiseButton.disabled = !canAct || !canRaiseTarget;
+    }
+    if (allInButton instanceof HTMLButtonElement) {
+      allInButton.disabled = !canAct || chips <= 0;
+    }
+    if (actionAmountInput instanceof HTMLInputElement) {
+      actionAmountInput.disabled = !canAct;
+    }
+
+    if (actionHelp) {
+      if (!canAct) {
+        actionHelp.textContent = "Waiting for your turn.";
+      } else if (highestBet === 0) {
+        actionHelp.textContent =
+          "No live bet. Use check/fold/all-in, or enter amount >= " +
+          String(minimumBetTarget) +
+          " to bet.";
+      } else {
+        actionHelp.textContent =
+          "To call: " +
+          String(toCall) +
+          ". Raise target must be >= " +
+          String(minimumRaiseTarget) +
+          ".";
+      }
+    }
   };
 
   const applyRosterPayload = (payload) => {
+    latestRoster = payload;
+
     if (payload && typeof payload.playerCount === "number" && playerCountValue) {
       playerCountValue.textContent = String(payload.playerCount);
     }
@@ -767,6 +1229,8 @@ ${renderApiBaseScript()}
 
     const players = payload && Array.isArray(payload.players) ? payload.players : [];
     renderRoster(players);
+    renderTable();
+    syncActionControls();
 
     const selfEntry = players.find(
       (entry) =>
@@ -786,8 +1250,42 @@ ${renderApiBaseScript()}
     }
   };
 
+  const refreshHandView = async () => {
+    if (!latestRoster || latestRoster.roomStatus !== "in-hand") {
+      latestHandView = null;
+      renderTable();
+      syncActionControls();
+      return;
+    }
+
+    const response = await fetch(
+      apiBaseUrl +
+        "/api/rooms/hand-view?roomCode=" +
+        encodeURIComponent(roomCode) +
+        "&actorPlayerId=" +
+        encodeURIComponent(activePlayerId)
+    );
+
+    if (!response.ok) {
+      latestHandView = null;
+      throw new Error("Unable to load private hand cards.");
+    }
+
+    let payload = {};
+    try {
+      payload = await response.json();
+    } catch {
+      payload = {};
+    }
+
+    latestHandView = payload;
+    renderTable();
+    syncActionControls();
+  };
+
   const handleRoomClosed = (payload) => {
     roomClosed = true;
+    latestHandView = null;
     applyRosterPayload(payload);
     setStatus("dissolved");
     setEventMessage("Room dissolved by host.");
@@ -861,23 +1359,6 @@ ${renderApiBaseScript()}
     return payload;
   };
 
-  const syncPrivateHandContext = async (payload) => {
-    if (!payload || payload.roomStatus !== "in-hand") {
-      return;
-    }
-
-    const response = await fetch(
-      apiBaseUrl +
-        "/api/rooms/hand-view?roomCode=" +
-        encodeURIComponent(roomCode) +
-        "&actorPlayerId=" +
-        encodeURIComponent(activePlayerId)
-    );
-    if (!response.ok) {
-      throw new Error("Unable to synchronize private hand state after reconnect.");
-    }
-  };
-
   const openStream = () => {
     if (stream) {
       stream.close();
@@ -897,6 +1378,17 @@ ${renderApiBaseScript()}
         const payload = JSON.parse(event.data);
 
         applyRosterPayload(payload);
+        if (payload && payload.roomStatus === "in-hand") {
+          refreshHandView().catch((error) => {
+            const message =
+              error instanceof Error ? error.message : "Unable to refresh private cards.";
+            showError(message);
+          });
+        } else {
+          latestHandView = null;
+          renderTable();
+          syncActionControls();
+        }
 
         const changedName =
           payload && typeof payload.changedDisplayName === "string" ? payload.changedDisplayName : "";
@@ -912,6 +1404,8 @@ ${renderApiBaseScript()}
           setEventMessage(changedName + " reconnected.");
         } else if (eventType === "start") {
           setEventMessage("Game started by host.");
+        } else if (eventType === "action" && changedName) {
+          setEventMessage(changedName + " acted.");
         } else {
           setEventMessage("Roster synchronized.");
         }
@@ -938,6 +1432,66 @@ ${renderApiBaseScript()}
     });
   };
 
+  const performAction = async (actionType, requireAmount) => {
+    if (roomClosed || !latestRoster) {
+      return;
+    }
+
+    const requestBody = {
+      roomCode,
+      actorPlayerId: activePlayerId,
+      actionType
+    };
+
+    if (requireAmount) {
+      const parsedAmount = parseAmountInput();
+      if (parsedAmount === null) {
+        showError("Enter a valid numeric target amount first.");
+        syncActionControls();
+        return;
+      }
+      requestBody.amount = parsedAmount;
+    }
+
+    actionInFlight = true;
+    clearError();
+    syncActionControls();
+
+    try {
+      const response = await fetch(apiBaseUrl + "/api/rooms/action", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(requestBody)
+      });
+
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch {
+        payload = {};
+      }
+
+      if (!response.ok) {
+        const fallbackMessage = "Unable to perform action.";
+        const message =
+          payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
+        throw new Error(message);
+      }
+
+      applyRosterPayload(payload);
+      await refreshHandView();
+      setEventMessage("Action sent: " + actionType + ".");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unexpected action error.";
+      showError(message);
+    } finally {
+      actionInFlight = false;
+      syncActionControls();
+    }
+  };
+
   if (!/^\\d{6}$/.test(roomCode)) {
     showError("Room key is missing or invalid.");
     setControlsDisabled(true);
@@ -959,6 +1513,45 @@ ${renderApiBaseScript()}
   setRoleLabel();
   applyRoleControls();
   setStatus("waiting");
+  renderTable();
+  syncActionControls();
+
+  if (actionAmountInput instanceof HTMLInputElement) {
+    actionAmountInput.addEventListener("input", () => {
+      syncActionControls();
+    });
+  }
+
+  if (foldButton instanceof HTMLButtonElement) {
+    foldButton.addEventListener("click", async () => {
+      await performAction("fold", false);
+    });
+  }
+  if (checkButton instanceof HTMLButtonElement) {
+    checkButton.addEventListener("click", async () => {
+      await performAction("check", false);
+    });
+  }
+  if (callButton instanceof HTMLButtonElement) {
+    callButton.addEventListener("click", async () => {
+      await performAction("call", false);
+    });
+  }
+  if (betButton instanceof HTMLButtonElement) {
+    betButton.addEventListener("click", async () => {
+      await performAction("bet", true);
+    });
+  }
+  if (raiseButton instanceof HTMLButtonElement) {
+    raiseButton.addEventListener("click", async () => {
+      await performAction("raise", true);
+    });
+  }
+  if (allInButton instanceof HTMLButtonElement) {
+    allInButton.addEventListener("click", async () => {
+      await performAction("all-in", false);
+    });
+  }
 
   if (leaveButton instanceof HTMLButtonElement) {
     leaveButton.addEventListener("click", async () => {
@@ -993,6 +1586,7 @@ ${renderApiBaseScript()}
         }
 
         applyRosterPayload(payload);
+        latestHandView = null;
         setEventMessage("You left the room.");
         roomClosed = true;
 
@@ -1046,6 +1640,7 @@ ${renderApiBaseScript()}
         }
 
         applyRosterPayload(payload);
+        await refreshHandView();
         setEventMessage("Game started by host.");
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unexpected start-game error.";
@@ -1114,7 +1709,12 @@ ${renderApiBaseScript()}
 
     try {
       const reconnectPayload = await reconnectSession();
-      await syncPrivateHandContext(reconnectPayload);
+      if (reconnectPayload && reconnectPayload.roomStatus === "in-hand") {
+        await refreshHandView();
+      } else {
+        latestHandView = null;
+        renderTable();
+      }
 
       if (reconnectPayload && reconnectPayload.changedConnectionState === true) {
         setEventMessage("Reconnected to existing player seat.");
@@ -1141,7 +1741,7 @@ ${renderApiBaseScript()}
   return htmlLayout({
     title: "Room Waiting Area",
     route: "room",
-    subtitle: "Live synchronized roster for host and players.",
+    subtitle: "Live synchronized room with in-hand table cards and one-handed action controls.",
     body: `
       <section class="result-card" data-testid="room-live-card">
         <h2>Room status</h2>
@@ -1153,6 +1753,43 @@ ${renderApiBaseScript()}
         <div class="result-row"><span>Last event</span> <strong data-testid="room-last-event">Waiting for sync...</strong></div>
         <ul class="roster-list" data-testid="room-live-roster"></ul>
       </section>
+
+      <section class="table-card" data-testid="inhand-table-card">
+        <h2>
+          Table
+          <span class="street-pill" data-testid="table-street-value">LOBBY</span>
+        </h2>
+        <div class="table-row"><span>Pot</span> <strong data-testid="table-pot-value">0</strong></div>
+        <div class="table-row"><span>Acting player</span> <strong data-testid="table-turn-value">Waiting for players</strong></div>
+        <div class="table-row"><span>Community cards</span></div>
+        <div class="card-strip" data-testid="table-community-cards"></div>
+        <div class="table-row"><span>Your hole cards</span></div>
+        <div class="card-strip" data-testid="table-hole-cards"></div>
+        <div class="seat-grid" data-testid="table-seat-grid"></div>
+      </section>
+
+      <section class="action-card" data-testid="action-bar-card">
+        <h2>Action bar</h2>
+        <p class="action-help" data-testid="action-bar-help">Action bar enables once the hand starts.</p>
+        <div class="action-row">
+          <input
+            type="number"
+            min="1"
+            inputmode="numeric"
+            placeholder="Bet/Raise target amount"
+            data-testid="action-amount-input"
+          />
+        </div>
+        <div class="action-grid">
+          <button class="action-btn" type="button" data-testid="action-fold">Fold</button>
+          <button class="action-btn" type="button" data-testid="action-check">Check</button>
+          <button class="action-btn action-btn--primary" type="button" data-testid="action-call">Call</button>
+          <button class="action-btn" type="button" data-testid="action-bet">Bet</button>
+          <button class="action-btn" type="button" data-testid="action-raise">Raise</button>
+          <button class="action-btn action-btn--primary" type="button" data-testid="action-all-in">All-in</button>
+        </div>
+      </section>
+
       <button class="ghost" type="button" data-testid="start-game-submit">Start game</button>
       <button class="ghost" type="button" data-testid="dissolve-room-submit">Dissolve room</button>
       <button class="ghost" type="button" data-testid="leave-room-submit">Leave room</button>

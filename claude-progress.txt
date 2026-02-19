@@ -1412,3 +1412,61 @@ Next candidate features:
 
 Open risks/blockers:
 - Runtime still requires escalated local port binding in this sandbox environment for dev/e2e server startup checks.
+
+# Session 2026-02-20 04:34 CST
+Goal:
+- Implement F-021 mobile-first in-hand table UI with action bar, chip stacks, and turn-synchronized controls.
+
+Current baseline check:
+- init.sh: pass (with sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: aae1b3ceb00f3ea54d20c3c197a51c2f8fbb3d1b
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/test/room-store.test.ts
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Extended backend roster/player hand snapshots to expose in-hand seat telemetry needed by UI:
+  - added `chips`, `hasFolded`, `isAllIn`, `currentBet`, and `totalContribution` per roster player,
+  - added `chips`, `hasFolded`, and `isAllIn` per hand-view player.
+- Added backend test assertions for start-of-hand stack/bet telemetry in roster snapshot.
+- Reworked frontend `/room` page into in-hand table experience:
+  - added table panel for street, acting player, pot, community cards, and private hole cards,
+  - added seat stack grid with per-seat chips/bet/contribution/fold/all-in state,
+  - added one-handed action bar controls for `fold/check/call/bet/raise/all-in` with target amount input,
+  - added client-side control synchronization with authoritative roster state (turn ownership, to-call, min-raise, all-in/fold/connection state),
+  - retained host controls (`start`, `dissolve`) and player leave flow with room-state-aware disabling.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend test suites all passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: UI e2e tool fallback order attempted
+- key outputs:
+  - playwright-mcp unavailable in current runtime toolset
+  - puppeteer-mcp unavailable in current runtime toolset
+  - chrome-devtools-mcp unavailable in this session (`Transport closed` on `list_pages` and `new_page`)
+- commands: chrome-devtools recovery attempts
+- key outputs: identified stale `chrome-devtools-mcp` processes, terminated them, but MCP transport remained closed for this session
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- backend/src/room-store.ts
+- backend/test/room-store.test.ts
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-021 (remains blocked; passes not flipped)
+
+Open risks/blockers:
+- Required UI verification could not complete because all fallback UI tools were unavailable/unusable in this session. Per handoff rules, `F-021.passes` was not changed.
