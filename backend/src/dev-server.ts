@@ -19,9 +19,34 @@ const host = process.env.HOST ?? "0.0.0.0";
 const port = Number(process.env.PORT ?? 4174);
 const roomStore = createRoomStore();
 const MAX_JSON_BODY_BYTES = 16 * 1024;
+const DEFAULT_ROOM_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const DEFAULT_ROOM_CLEANUP_INTERVAL_MS = 60 * 1000;
 
 const streamSubscribersByRoomCode = new Map<string, Set<ServerResponse>>();
 const streamCountByRoomActorKey = new Map<string, number>();
+
+function parseNonNegativeIntegerEnv(name: string, fallbackValue: number): number {
+  const rawValue = process.env[name];
+  if (!rawValue) {
+    return fallbackValue;
+  }
+
+  const parsedValue = Number(rawValue);
+  if (!Number.isFinite(parsedValue) || parsedValue < 0) {
+    return fallbackValue;
+  }
+
+  return Math.floor(parsedValue);
+}
+
+const roomIdleTimeoutMs = parseNonNegativeIntegerEnv(
+  "ROOM_IDLE_TIMEOUT_MS",
+  DEFAULT_ROOM_IDLE_TIMEOUT_MS
+);
+const roomCleanupIntervalMs = parseNonNegativeIntegerEnv(
+  "ROOM_CLEANUP_INTERVAL_MS",
+  DEFAULT_ROOM_CLEANUP_INTERVAL_MS
+);
 
 function buildRoomActorKey(roomCode: string, actorPlayerId: string): string {
   return `${roomCode}:${actorPlayerId}`;
@@ -153,6 +178,31 @@ function removeSubscriber(roomCode: string, res: ServerResponse): void {
   if (subscribers.size === 0) {
     streamSubscribersByRoomCode.delete(roomCode);
   }
+}
+
+function removeAllActorStreamCounts(roomCode: string): void {
+  for (const key of streamCountByRoomActorKey.keys()) {
+    if (key.startsWith(`${roomCode}:`)) {
+      streamCountByRoomActorKey.delete(key);
+    }
+  }
+}
+
+function closeRoomSubscribers(roomCode: string): void {
+  const subscribers = streamSubscribersByRoomCode.get(roomCode);
+  if (!subscribers) {
+    removeAllActorStreamCounts(roomCode);
+    return;
+  }
+
+  for (const subscriber of subscribers) {
+    if (!subscriber.writableEnded) {
+      subscriber.end();
+    }
+  }
+
+  streamSubscribersByRoomCode.delete(roomCode);
+  removeAllActorStreamCounts(roomCode);
 }
 
 function mapRoomErrorToStatus(
@@ -755,6 +805,16 @@ const server = createServer(async (req, res) => {
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
   res.end("Texas Holdem backend workspace bootstrap is running.");
 });
+
+if (roomCleanupIntervalMs > 0) {
+  const idleRoomCleanupTimer = setInterval(() => {
+    const deletedRoomCodes = roomStore.cleanupIdleRooms(roomIdleTimeoutMs);
+    for (const roomCode of deletedRoomCodes) {
+      closeRoomSubscribers(roomCode);
+    }
+  }, roomCleanupIntervalMs);
+  idleRoomCleanupTimer.unref();
+}
 
 server.listen(port, host, () => {
   console.log(`backend dev server listening on http://${host}:${port}`);

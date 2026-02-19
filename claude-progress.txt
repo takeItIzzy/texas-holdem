@@ -1222,3 +1222,69 @@ Next candidate features:
 
 Open risks/blockers:
 - Runtime requires escalated local port binding in this sandbox environment for server-backed e2e verification scripts.
+
+# Session 2026-02-20 03:46 CST
+Goal:
+- Implement F-018 room lifecycle management for dissolved/empty/idle rooms in in-memory store.
+
+Current baseline check:
+- init.sh: pass (with sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: b193070dc30dc7a6e8f9ba2adb6450185b415379
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Extended room lifecycle metadata in room state:
+  - added `lastActivityAtMs`, `lastEmptyAtMs`, and `activeConnectionCount` on `RoomRecord`.
+  - added lifecycle refresh helper to keep timestamps and connection counts in sync.
+- Added room-store cleanup API:
+  - `cleanupIdleRooms(idleTimeoutMs)` removes only rooms with zero active connections whose idle duration exceeds timeout.
+  - validates timeout input and returns deleted room codes.
+- Updated connection paths to keep lifecycle state authoritative:
+  - `joinRoom`, `reconnectPlayer`, `leaveRoom`, `disconnectPlayer` now refresh lifecycle metadata.
+  - `disconnectPlayer` now marks waiting-room players disconnected (not only in-hand), so abandoned waiting rooms can become eligible for idle cleanup.
+  - host reassignment is re-evaluated consistently after join/leave/disconnect transitions.
+- Preserved immediate dissolve semantics:
+  - host dissolve still deletes room state immediately.
+- Added backend idle cleanup scheduler:
+  - dev server now periodically calls `cleanupIdleRooms` using env-configurable `ROOM_IDLE_TIMEOUT_MS` and `ROOM_CLEANUP_INTERVAL_MS`.
+  - cleans up stale SSE subscriber/actor-stream bookkeeping for deleted rooms.
+- Added focused F-018 tests:
+  - lifecycle metadata updates during waiting-room disconnect transitions.
+  - idle cleanup timeout behavior and room-code reuse only after actual deletion.
+- Flipped only `F-018.passes` from false to true.
+
+Verification evidence:
+- commands: npm run test --workspace backend
+- key outputs: backend suite passed with new lifecycle tests (`waiting-room disconnect updates lifecycle metadata...`, `cleanupIdleRooms removes abandoned empty rooms...`)
+- commands: npm run test
+- key outputs: shared/backend/frontend test suites passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: bash init.sh
+- key outputs: baseline smoke passed (rerun with escalation for local bind)
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-018
+- key outputs: OK: only F-018.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-019
+
+Open risks/blockers:
+- Runtime still requires escalated execution in this sandbox for local port-binding checks (init/dev-smoke).

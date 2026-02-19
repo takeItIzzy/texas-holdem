@@ -1438,3 +1438,88 @@ test("host can dissolve room and disconnect remaining players", () => {
     return true;
   });
 });
+
+test("waiting-room disconnect updates lifecycle metadata for activity and empty-room timing", () => {
+  let now = 1_000;
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700030",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1",
+    nowMs: () => now
+  });
+
+  const created = roomStore.createRoom("Host");
+  const createdRoom = roomStore.getRoom(created.roomCode);
+  assert.equal(createdRoom?.createdAtMs, 1_000);
+  assert.equal(createdRoom?.lastActivityAtMs, 1_000);
+  assert.equal(createdRoom?.activeConnectionCount, 1);
+  assert.equal(createdRoom?.lastEmptyAtMs, null);
+
+  now = 1_100;
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+  const joinedRoom = roomStore.getRoom(created.roomCode);
+  assert.equal(joinedRoom?.lastActivityAtMs, 1_100);
+  assert.equal(joinedRoom?.activeConnectionCount, 2);
+  assert.equal(joinedRoom?.lastEmptyAtMs, null);
+
+  now = 1_200;
+  const playerDisconnected = roomStore.disconnectPlayer(joined.joinedPlayerId, created.roomCode);
+  assert.equal(playerDisconnected.changedConnectionState, true);
+  assert.equal(playerDisconnected.autoFoldApplied, false);
+  const afterPlayerDisconnect = roomStore.getRoom(created.roomCode);
+  assert.equal(afterPlayerDisconnect?.lastActivityAtMs, 1_200);
+  assert.equal(afterPlayerDisconnect?.activeConnectionCount, 1);
+  assert.equal(afterPlayerDisconnect?.lastEmptyAtMs, null);
+
+  now = 1_300;
+  const hostDisconnected = roomStore.disconnectPlayer(created.hostPlayerId, created.roomCode);
+  assert.equal(hostDisconnected.changedConnectionState, true);
+  assert.equal(hostDisconnected.autoFoldApplied, false);
+  const afterHostDisconnect = roomStore.getRoom(created.roomCode);
+  assert.equal(afterHostDisconnect?.lastActivityAtMs, 1_300);
+  assert.equal(afterHostDisconnect?.activeConnectionCount, 0);
+  assert.equal(afterHostDisconnect?.lastEmptyAtMs, 1_300);
+});
+
+test("cleanupIdleRooms removes abandoned empty rooms after timeout and permits code reuse only after deletion", () => {
+  let now = 2_000;
+  const roomStore = createRoomStore({
+    nextRoomCode: (() => {
+      const codes = ["111111", "111111", "222222", "111111"];
+      let index = 0;
+      return () => {
+        const code = codes[index] ?? "333333";
+        index += 1;
+        return code;
+      };
+    })(),
+    nextHostPlayerId: (() => {
+      let hostIndex = 1;
+      return () => `host-${hostIndex++}`;
+    })(),
+    nowMs: () => now
+  });
+
+  const firstRoom = roomStore.createRoom("Host-A");
+  now = 2_010;
+  const firstDisconnect = roomStore.disconnectPlayer(firstRoom.hostPlayerId, firstRoom.roomCode);
+  assert.equal(firstDisconnect.changedConnectionState, true);
+  assert.equal(roomStore.hasRoom("111111"), true);
+
+  now = 2_100;
+  const secondRoom = roomStore.createRoom("Host-B");
+  assert.equal(secondRoom.roomCode, "222222");
+
+  now = 2_200;
+  assert.deepEqual(roomStore.cleanupIdleRooms(500), []);
+  assert.equal(roomStore.hasRoom("111111"), true);
+
+  now = 2_600;
+  const deletedRoomCodes = roomStore.cleanupIdleRooms(500);
+  assert.deepEqual(deletedRoomCodes, ["111111"]);
+  assert.equal(roomStore.hasRoom("111111"), false);
+  assert.equal(roomStore.hasRoom(secondRoom.roomCode), true);
+
+  const thirdRoom = roomStore.createRoom("Host-C");
+  assert.equal(thirdRoom.roomCode, "111111");
+});

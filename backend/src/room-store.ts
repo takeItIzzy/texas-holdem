@@ -346,6 +346,9 @@ export interface RoomRecord {
   hostPlayerId: string;
   hostDisplayName: string;
   createdAtMs: number;
+  lastActivityAtMs: number;
+  lastEmptyAtMs: number | null;
+  activeConnectionCount: number;
   status: RoomStatus;
   state: RoomStateSnapshot;
   handRuntime: HandRuntime | null;
@@ -462,6 +465,7 @@ export interface RoomStore {
   resolveShowdown(actorPlayerId: string, roomCode: string): ResolveShowdownResult;
   getPlayerHandView(actorPlayerId: string, roomCode: string): PlayerHandViewSnapshot;
   dissolveRoom(actorPlayerId: string, roomCode: string): DissolveRoomResult;
+  cleanupIdleRooms(idleTimeoutMs: number): string[];
   getRoster(roomCode: string): RoomRosterSnapshot;
   hasRoom(roomCode: string): boolean;
   getRoom(roomCode: string): RoomRecord | undefined;
@@ -751,6 +755,28 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
 
   const roomsByCode = new Map<string, RoomRecord>();
 
+  function calculateActiveConnectionCount(room: RoomRecord): number {
+    return room.state.players.filter((player) => player.isConnected).length;
+  }
+
+  function refreshRoomLifecycle(room: RoomRecord, touchActivity: boolean): void {
+    const timestamp = nowMs();
+    const activeConnectionCount = calculateActiveConnectionCount(room);
+    room.activeConnectionCount = activeConnectionCount;
+
+    if (activeConnectionCount === 0) {
+      if (room.lastEmptyAtMs === null) {
+        room.lastEmptyAtMs = timestamp;
+      }
+    } else {
+      room.lastEmptyAtMs = null;
+    }
+
+    if (touchActivity) {
+      room.lastActivityAtMs = timestamp;
+    }
+  }
+
   function buildRosterSnapshot(room: RoomRecord): RoomRosterSnapshot {
     const runtime = room.handRuntime;
     const currentBetByPlayerId: Record<string, number> = {};
@@ -878,11 +904,15 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       hostDisplayName: normalizedDisplayName
     });
 
+    const createdAtMs = nowMs();
     const record: RoomRecord = {
       roomCode,
       hostPlayerId,
       hostDisplayName: normalizedDisplayName,
-      createdAtMs: nowMs(),
+      createdAtMs,
+      lastActivityAtMs: createdAtMs,
+      lastEmptyAtMs: null,
+      activeConnectionCount: 1,
       status: "waiting",
       state,
       handRuntime: null,
@@ -961,6 +991,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     }
     room.reconnectTokenByPlayerId.set(joinedPlayerId, reconnectToken);
     room.playerIdByReconnectToken.set(reconnectToken, joinedPlayerId);
+    ensureConnectedHost(room);
+    refreshRoomLifecycle(room, true);
 
     const roster = buildRosterSnapshot(room);
     return {
@@ -1011,6 +1043,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       player.isConnected = true;
     }
     ensureConnectedHost(room);
+    refreshRoomLifecycle(room, true);
 
     const roster = buildRosterSnapshot(room);
     return {
@@ -1045,6 +1078,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     }
 
     player.isConnected = false;
+    ensureConnectedHost(room);
+    refreshRoomLifecycle(room, true);
 
     const roster = buildRosterSnapshot(room);
 
@@ -1070,14 +1105,12 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
 
     const disconnectedAtStreet = room.state.street;
     let autoFoldApplied = false;
-    let changedConnectionState = false;
+    const changedConnectionState = player.isConnected;
+    if (changedConnectionState) {
+      player.isConnected = false;
+    }
 
     if (room.status === "in-hand" && room.handRuntime) {
-      if (player.isConnected) {
-        player.isConnected = false;
-        changedConnectionState = true;
-      }
-
       const runtime = requireHandRuntime(room);
       if (!player.hasFolded && !player.isAllIn && player.chips > 0) {
         player.hasFolded = true;
@@ -1093,8 +1126,9 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       }
 
       recomputePotBreakdown(room, runtime);
-      ensureConnectedHost(room);
     }
+    ensureConnectedHost(room);
+    refreshRoomLifecycle(room, true);
 
     const roster = buildRosterSnapshot(room);
     return {
@@ -1713,6 +1747,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     }
 
     room.state.blindConfig = normalizedBlindConfig;
+    refreshRoomLifecycle(room, true);
     return buildRosterSnapshot(room);
   }
 
@@ -1797,6 +1832,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     setPendingActionPlayersForRound(room, runtime, room.state.actingPlayerId);
     prunePendingActionPlayers(room, runtime);
     recomputePotBreakdown(room, runtime);
+    refreshRoomLifecycle(room, true);
 
     const roster = buildRosterSnapshot(room);
 
@@ -1837,6 +1873,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     if (normalizedActionSequenceMarker !== null) {
       const lastApplied = room.lastAppliedActionSequenceByPlayerId.get(actorPlayerId);
       if (lastApplied !== undefined && normalizedActionSequenceMarker <= lastApplied) {
+        refreshRoomLifecycle(room, true);
         const roster = buildRosterSnapshot(room);
         return {
           ...roster,
@@ -2029,6 +2066,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     if (normalizedActionSequenceMarker !== null) {
       room.lastAppliedActionSequenceByPlayerId.set(actorPlayerId, normalizedActionSequenceMarker);
     }
+    refreshRoomLifecycle(room, true);
 
     const roster = buildRosterSnapshot(room);
 
@@ -2130,6 +2168,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     }
 
     recomputePotBreakdown(room, runtime);
+    refreshRoomLifecycle(room, true);
     const roster = buildRosterSnapshot(room);
 
     return {
@@ -2169,6 +2208,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     if (!runtime.showdownSummary) {
       runtime.showdownSummary = buildShowdownSummary(room, runtime);
     }
+    refreshRoomLifecycle(room, true);
 
     const roster = buildRosterSnapshot(room);
     return {
@@ -2294,6 +2334,33 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     return buildRosterSnapshot(room);
   }
 
+  function cleanupIdleRooms(idleTimeoutMs: number): string[] {
+    if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs < 0) {
+      throw new RangeError("idleTimeoutMs must be a non-negative finite number.");
+    }
+
+    const timeoutMs = Math.floor(idleTimeoutMs);
+    const currentTimeMs = nowMs();
+    const deletedRoomCodes: string[] = [];
+
+    for (const [roomCode, room] of roomsByCode.entries()) {
+      refreshRoomLifecycle(room, false);
+      if (room.activeConnectionCount > 0) {
+        continue;
+      }
+
+      const idleSinceMs = room.lastEmptyAtMs ?? room.lastActivityAtMs;
+      if (currentTimeMs - idleSinceMs < timeoutMs) {
+        continue;
+      }
+
+      roomsByCode.delete(roomCode);
+      deletedRoomCodes.push(roomCode);
+    }
+
+    return deletedRoomCodes;
+  }
+
   return {
     createRoom,
     joinRoom,
@@ -2307,6 +2374,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     resolveShowdown,
     getPlayerHandView,
     dissolveRoom,
+    cleanupIdleRooms,
     getRoster,
     hasRoom(roomCode: string): boolean {
       return roomsByCode.has(roomCode);
