@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  RoomActionError,
   RoomBlindConfigError,
   RoomCreationError,
   RoomHandStateError,
@@ -55,6 +56,132 @@ test("room store rejects empty and overlong display names", () => {
     assert.equal(error.code, "DISPLAY_NAME_TOO_LONG");
     return true;
   });
+});
+
+test("performAction enforces turn ownership, check/call rules, and min-raise stack constraints", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700010",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
+
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(started.actingPlayerId, created.hostPlayerId);
+  assert.equal(started.highestBet, 20);
+  assert.equal(started.pot, 30);
+
+  assert.throws(
+    () =>
+      roomStore.performAction(p1.joinedPlayerId, created.roomCode, {
+        type: "call"
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomActionError);
+      assert.equal(error.code, "NOT_ACTOR_TURN");
+      return true;
+    }
+  );
+
+  assert.throws(
+    () =>
+      roomStore.performAction(created.hostPlayerId, created.roomCode, {
+        type: "check"
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomActionError);
+      assert.equal(error.code, "CHECK_NOT_ALLOWED");
+      return true;
+    }
+  );
+
+  assert.throws(
+    () =>
+      roomStore.performAction(created.hostPlayerId, created.roomCode, {
+        type: "raise",
+        amount: 30
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomActionError);
+      assert.equal(error.code, "INVALID_RAISE_AMOUNT");
+      return true;
+    }
+  );
+
+  const hostCall = roomStore.performAction(created.hostPlayerId, created.roomCode, {
+    type: "call"
+  });
+  assert.equal(hostCall.amountCommitted, 20);
+  assert.equal(hostCall.totalContribution, 20);
+  assert.equal(hostCall.actingPlayerId, p1.joinedPlayerId);
+  assert.equal(hostCall.pot, 50);
+  assert.equal(hostCall.currentBetByPlayerId[created.hostPlayerId], 20);
+
+  assert.throws(
+    () =>
+      roomStore.performAction(p1.joinedPlayerId, created.roomCode, {
+        type: "raise",
+        amount: 35
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomActionError);
+      assert.equal(error.code, "INVALID_RAISE_AMOUNT");
+      return true;
+    }
+  );
+
+  const p1Raise = roomStore.performAction(p1.joinedPlayerId, created.roomCode, {
+    type: "raise",
+    amount: 40
+  });
+  assert.equal(p1Raise.amountCommitted, 30);
+  assert.equal(p1Raise.totalContribution, 40);
+  assert.equal(p1Raise.highestBet, 40);
+  assert.equal(p1Raise.minimumRaiseAmount, 20);
+  assert.equal(p1Raise.pot, 80);
+  assert.equal(p1Raise.actingPlayerId, p2.joinedPlayerId);
+
+  assert.throws(
+    () =>
+      roomStore.performAction(p2.joinedPlayerId, created.roomCode, {
+        type: "bet",
+        amount: 60
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomActionError);
+      assert.equal(error.code, "BET_NOT_ALLOWED_WHEN_HIGH_BET_EXISTS");
+      return true;
+    }
+  );
+
+  assert.throws(
+    () =>
+      roomStore.performAction(p2.joinedPlayerId, created.roomCode, {
+        type: "raise",
+        amount: 5000
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomActionError);
+      assert.equal(error.code, "INSUFFICIENT_CHIPS");
+      return true;
+    }
+  );
+
+  const p2AllIn = roomStore.performAction(p2.joinedPlayerId, created.roomCode, {
+    type: "all-in"
+  });
+  assert.equal(p2AllIn.amountCommitted, 980);
+  assert.equal(p2AllIn.totalContribution, 1000);
+  assert.equal(p2AllIn.highestBet, 1000);
+  assert.equal(p2AllIn.minimumRaiseAmount, 960);
+  assert.equal(p2AllIn.currentBetByPlayerId[p2.joinedPlayerId], 1000);
+  assert.equal(p2AllIn.actingPlayerId, created.hostPlayerId);
 });
 
 test("join rejects malformed and unknown room keys with explicit errors", () => {

@@ -91,6 +91,27 @@ export type RoomHandStateErrorCode =
   | "HAND_PHASE_OUT_OF_ORDER"
   | "HAND_ALREADY_COMPLETE";
 
+export type PlayerActionType = "fold" | "check" | "call" | "bet" | "raise" | "all-in";
+
+export interface PlayerActionInput {
+  type: PlayerActionType;
+  amount?: number;
+}
+
+export type RoomActionErrorCode =
+  | "ROOM_CODE_INVALID"
+  | "ROOM_NOT_FOUND"
+  | "ACTOR_NOT_FOUND"
+  | "ROOM_NOT_IN_HAND"
+  | "NOT_ACTOR_TURN"
+  | "ACTION_NOT_ALLOWED"
+  | "CHECK_NOT_ALLOWED"
+  | "CALL_NOT_ALLOWED"
+  | "BET_NOT_ALLOWED_WHEN_HIGH_BET_EXISTS"
+  | "INVALID_BET_AMOUNT"
+  | "INVALID_RAISE_AMOUNT"
+  | "INSUFFICIENT_CHIPS";
+
 export class RoomCreationError extends Error {
   readonly code: RoomCreationErrorCode;
 
@@ -145,6 +166,15 @@ export class RoomHandStateError extends Error {
   }
 }
 
+export class RoomActionError extends Error {
+  readonly code: RoomActionErrorCode;
+
+  constructor(code: RoomActionErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 export interface RoomRosterPlayer {
   playerId: string;
   displayName: string;
@@ -158,6 +188,8 @@ export interface RoomRosterSnapshot {
   roomStatus: RoomStatus;
   handNumber: number;
   street: Street;
+  pot: number;
+  highestBet: number;
   actingPlayerId: string | null;
   communityCards: CardCode[];
   blindConfig: BlindConfig;
@@ -167,6 +199,8 @@ export interface RoomRosterSnapshot {
   bigBlindPlayerId: string | null;
   smallBlindAmountPosted: number;
   bigBlindAmountPosted: number;
+  minimumRaiseAmount: number;
+  currentBetByPlayerId: Record<string, number>;
   expectedNextActions: HandExpectedAction[];
   playerCount: number;
   players: RoomRosterPlayer[];
@@ -203,6 +237,8 @@ interface HandRuntime {
   smallBlindAmountPosted: number;
   bigBlindAmountPosted: number;
   lockedBlindConfig: BlindConfig;
+  minimumRaiseAmount: number;
+  currentBetByPlayerId: Map<string, number>;
 }
 
 export interface RoomRecord {
@@ -251,6 +287,14 @@ export interface AdvanceHandPhaseResult extends RoomRosterSnapshot {
   previousStreet: HandStreet;
 }
 
+export interface PerformActionResult extends RoomRosterSnapshot {
+  actedByPlayerId: string;
+  actedByDisplayName: string;
+  actionType: PlayerActionType;
+  amountCommitted: number;
+  totalContribution: number;
+}
+
 interface RoomStoreOptions {
   nextRoomCode?: () => string;
   nowMs?: () => number;
@@ -269,6 +313,11 @@ export interface RoomStore {
     bigBlind: number
   ): RoomRosterSnapshot;
   startGame(actorPlayerId: string, roomCode: string): StartGameResult;
+  performAction(
+    actorPlayerId: string,
+    roomCode: string,
+    action: PlayerActionInput
+  ): PerformActionResult;
   advanceHandPhase(
     actorPlayerId: string,
     roomCode: string,
@@ -384,6 +433,14 @@ function normalizeRoomCodeForHandAction(rawRoomCode: string): string {
   return roomCode;
 }
 
+function normalizeRoomCodeForAction(rawRoomCode: string): string {
+  const roomCode = rawRoomCode.trim();
+  if (!/^\d{6}$/.test(roomCode)) {
+    throw new RoomActionError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
+  }
+  return roomCode;
+}
+
 function isHandStreet(street: Street): street is HandStreet {
   return HAND_STREET_SEQUENCE.includes(street as HandStreet);
 }
@@ -467,12 +524,20 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
 
   function buildRosterSnapshot(room: RoomRecord): RoomRosterSnapshot {
     const runtime = room.handRuntime;
+    const currentBetByPlayerId: Record<string, number> = {};
+    if (runtime) {
+      for (const [playerId, amount] of runtime.currentBetByPlayerId.entries()) {
+        currentBetByPlayerId[playerId] = amount;
+      }
+    }
 
     return {
       roomCode: room.roomCode,
       roomStatus: room.status,
       handNumber: room.state.handNumber,
       street: room.state.street,
+      pot: room.state.pot,
+      highestBet: room.state.highestBet,
       actingPlayerId: room.state.actingPlayerId,
       communityCards: room.state.communityCards.map((card) => card as CardCode),
       blindConfig: copyBlindConfig(room.state.blindConfig),
@@ -482,6 +547,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       bigBlindPlayerId: runtime?.bigBlindPlayerId ?? null,
       smallBlindAmountPosted: runtime?.smallBlindAmountPosted ?? 0,
       bigBlindAmountPosted: runtime?.bigBlindAmountPosted ?? 0,
+      minimumRaiseAmount: runtime?.minimumRaiseAmount ?? 0,
+      currentBetByPlayerId,
       expectedNextActions: getExpectedNextActions(room.state.street, room.status),
       playerCount: room.state.players.filter((player) => player.isConnected).length,
       players: room.state.players.map((player) => ({
@@ -708,9 +775,11 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     const connected = getConnectedPlayersSorted(room);
     const deck = createShuffledDeck();
     const holeCardsByPlayerId = new Map<string, CardCode[]>();
+    const currentBetByPlayerId = new Map<string, number>();
 
     for (const player of connected) {
       holeCardsByPlayerId.set(player.playerId, []);
+      currentBetByPlayerId.set(player.playerId, 0);
     }
 
     for (let dealRound = 0; dealRound < PRIVATE_CARDS_PER_PLAYER; dealRound += 1) {
@@ -731,8 +800,13 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       bigBlindPlayerId: params.bigBlindPlayerId,
       smallBlindAmountPosted: params.smallBlindAmountPosted,
       bigBlindAmountPosted: params.bigBlindAmountPosted,
-      lockedBlindConfig: copyBlindConfig(params.lockedBlindConfig)
+      lockedBlindConfig: copyBlindConfig(params.lockedBlindConfig),
+      minimumRaiseAmount: params.lockedBlindConfig.bigBlind,
+      currentBetByPlayerId
     };
+
+    currentBetByPlayerId.set(params.smallBlindPlayerId, params.smallBlindAmountPosted);
+    currentBetByPlayerId.set(params.bigBlindPlayerId, params.bigBlindAmountPosted);
   }
 
   function requireHandRuntime(room: RoomRecord): HandRuntime {
@@ -756,6 +830,16 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     }
 
     return cards;
+  }
+
+  function selectNextActionPlayer(room: RoomRecord, currentSeatIndex: number): string | null {
+    const candidates = room.state.players
+      .filter((player) => player.isConnected && !player.hasFolded && !player.isAllIn && player.chips > 0)
+      .slice()
+      .sort((left, right) => left.seatIndex - right.seatIndex);
+
+    const next = selectNextConnectedPlayerAfterSeat(candidates, currentSeatIndex);
+    return next?.playerId ?? null;
   }
 
   function setBlindConfig(
@@ -865,6 +949,190 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       ...roster,
       startedByPlayerId: actor.playerId,
       startedByDisplayName: actor.displayName
+    };
+  }
+
+  function performAction(
+    actorPlayerId: string,
+    roomCode: string,
+    action: PlayerActionInput
+  ): PerformActionResult {
+    const normalizedRoomCode = normalizeRoomCodeForAction(roomCode);
+    const room = roomsByCode.get(normalizedRoomCode);
+
+    if (!room) {
+      throw new RoomActionError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    if (room.status !== "in-hand") {
+      throw new RoomActionError("ROOM_NOT_IN_HAND", "Room is not currently running an active hand.");
+    }
+
+    const runtime = requireHandRuntime(room);
+    const actor = room.state.players.find((player) => player.playerId === actorPlayerId && player.isConnected);
+    if (!actor) {
+      throw new RoomActionError("ACTOR_NOT_FOUND", "Acting player is not active in this room.");
+    }
+
+    if (room.state.actingPlayerId !== actorPlayerId) {
+      throw new RoomActionError("NOT_ACTOR_TURN", "It is not this player's turn.");
+    }
+
+    if (actor.hasFolded || actor.isAllIn) {
+      throw new RoomActionError("ACTION_NOT_ALLOWED", "Player cannot act in current state.");
+    }
+
+    const actorContribution = runtime.currentBetByPlayerId.get(actorPlayerId) ?? 0;
+    const toCall = Math.max(0, room.state.highestBet - actorContribution);
+    let amountCommitted = 0;
+    let totalContribution = actorContribution;
+
+    switch (action.type) {
+      case "fold": {
+        actor.hasFolded = true;
+        break;
+      }
+      case "check": {
+        if (toCall > 0) {
+          throw new RoomActionError("CHECK_NOT_ALLOWED", "Cannot check when facing a bet.");
+        }
+        break;
+      }
+      case "call": {
+        if (toCall <= 0) {
+          throw new RoomActionError("CALL_NOT_ALLOWED", "Call is not required when already matched.");
+        }
+        amountCommitted = Math.min(actor.chips, toCall);
+        if (amountCommitted <= 0) {
+          throw new RoomActionError("INSUFFICIENT_CHIPS", "Player has no chips to call.");
+        }
+        actor.chips -= amountCommitted;
+        totalContribution = actorContribution + amountCommitted;
+        runtime.currentBetByPlayerId.set(actorPlayerId, totalContribution);
+        room.state.pot += amountCommitted;
+        if (actor.chips === 0) {
+          actor.isAllIn = true;
+        }
+        break;
+      }
+      case "bet": {
+        if (room.state.highestBet > 0) {
+          throw new RoomActionError(
+            "BET_NOT_ALLOWED_WHEN_HIGH_BET_EXISTS",
+            "Cannot bet when a highest bet already exists; use raise or call."
+          );
+        }
+
+        const target = action.amount;
+        if (!Number.isInteger(target) || target <= 0) {
+          throw new RoomActionError("INVALID_BET_AMOUNT", "Bet amount must be a positive integer.");
+        }
+
+        if (target < runtime.minimumRaiseAmount) {
+          throw new RoomActionError(
+            "INVALID_BET_AMOUNT",
+            `Bet must be at least ${runtime.minimumRaiseAmount}.`
+          );
+        }
+
+        amountCommitted = target - actorContribution;
+        if (amountCommitted <= 0) {
+          throw new RoomActionError("INVALID_BET_AMOUNT", "Bet must increase current contribution.");
+        }
+
+        if (amountCommitted > actor.chips) {
+          throw new RoomActionError("INSUFFICIENT_CHIPS", "Bet exceeds available chips.");
+        }
+
+        actor.chips -= amountCommitted;
+        totalContribution = target;
+        runtime.currentBetByPlayerId.set(actorPlayerId, totalContribution);
+        room.state.pot += amountCommitted;
+        room.state.highestBet = totalContribution;
+        runtime.minimumRaiseAmount = totalContribution;
+        if (actor.chips === 0) {
+          actor.isAllIn = true;
+        }
+        break;
+      }
+      case "raise": {
+        if (room.state.highestBet <= 0) {
+          throw new RoomActionError("ACTION_NOT_ALLOWED", "Cannot raise when no outstanding bet exists.");
+        }
+
+        const target = action.amount;
+        if (!Number.isInteger(target) || target <= room.state.highestBet) {
+          throw new RoomActionError(
+            "INVALID_RAISE_AMOUNT",
+            "Raise amount must be a positive integer greater than current highest bet."
+          );
+        }
+
+        const minimumTarget = room.state.highestBet + runtime.minimumRaiseAmount;
+        if (target < minimumTarget) {
+          throw new RoomActionError(
+            "INVALID_RAISE_AMOUNT",
+            `Raise target must be at least ${minimumTarget}.`
+          );
+        }
+
+        amountCommitted = target - actorContribution;
+        if (amountCommitted <= 0) {
+          throw new RoomActionError("INVALID_RAISE_AMOUNT", "Raise must increase current contribution.");
+        }
+
+        if (amountCommitted > actor.chips) {
+          throw new RoomActionError("INSUFFICIENT_CHIPS", "Raise exceeds available chips.");
+        }
+
+        const previousHighest = room.state.highestBet;
+        actor.chips -= amountCommitted;
+        totalContribution = target;
+        runtime.currentBetByPlayerId.set(actorPlayerId, totalContribution);
+        room.state.pot += amountCommitted;
+        room.state.highestBet = totalContribution;
+        runtime.minimumRaiseAmount = totalContribution - previousHighest;
+        if (actor.chips === 0) {
+          actor.isAllIn = true;
+        }
+        break;
+      }
+      case "all-in": {
+        amountCommitted = actor.chips;
+        if (amountCommitted <= 0) {
+          throw new RoomActionError("INSUFFICIENT_CHIPS", "Player has no chips to go all-in.");
+        }
+
+        const previousHighest = room.state.highestBet;
+        actor.chips = 0;
+        actor.isAllIn = true;
+        totalContribution = actorContribution + amountCommitted;
+        runtime.currentBetByPlayerId.set(actorPlayerId, totalContribution);
+        room.state.pot += amountCommitted;
+        if (totalContribution > previousHighest) {
+          const raiseAmount = totalContribution - previousHighest;
+          room.state.highestBet = totalContribution;
+          if (raiseAmount >= runtime.minimumRaiseAmount) {
+            runtime.minimumRaiseAmount = raiseAmount;
+          }
+        }
+        break;
+      }
+      default: {
+        throw new RoomActionError("ACTION_NOT_ALLOWED", "Unknown action type.");
+      }
+    }
+
+    room.state.actingPlayerId = selectNextActionPlayer(room, actor.seatIndex);
+    const roster = buildRosterSnapshot(room);
+
+    return {
+      ...roster,
+      actedByPlayerId: actor.playerId,
+      actedByDisplayName: actor.displayName,
+      actionType: action.type,
+      amountCommitted,
+      totalContribution
     };
   }
 
@@ -1064,6 +1332,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     leaveRoom,
     setBlindConfig,
     startGame,
+    performAction,
     advanceHandPhase,
     getPlayerHandView,
     dissolveRoom,

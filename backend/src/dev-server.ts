@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 
 import { BACKEND_BROADCAST_EVENTS } from "./contracts-consumer.ts";
 import {
+  RoomActionError,
   RoomBlindConfigError,
   RoomCreationError,
   RoomHandStateError,
@@ -46,7 +47,7 @@ function sendSseEvent(res: ServerResponse, eventName: string, payload: Record<st
 
 function publishRosterEvent(params: {
   roomCode: string;
-  eventType: "sync" | "join" | "leave" | "start" | "phase";
+  eventType: "sync" | "join" | "leave" | "start" | "phase" | "action";
   changedPlayerId?: string;
   changedDisplayName?: string;
 }): void {
@@ -122,6 +123,7 @@ function removeSubscriber(roomCode: string, res: ServerResponse): void {
 function mapRoomErrorToStatus(
   error:
     | RoomCreationError
+    | RoomActionError
     | RoomBlindConfigError
     | RoomJoinError
     | RoomLeaveError
@@ -148,6 +150,14 @@ function mapRoomErrorToStatus(
     HAND_PHASE_OUT_OF_ORDER: 409,
     HAND_ALREADY_COMPLETE: 409,
     BLIND_VALUE_INVALID: 400,
+    NOT_ACTOR_TURN: 409,
+    ACTION_NOT_ALLOWED: 409,
+    CHECK_NOT_ALLOWED: 409,
+    CALL_NOT_ALLOWED: 409,
+    BET_NOT_ALLOWED_WHEN_HIGH_BET_EXISTS: 409,
+    INVALID_BET_AMOUNT: 400,
+    INVALID_RAISE_AMOUNT: 400,
+    INSUFFICIENT_CHIPS: 409,
     ROOM_CODE_EXHAUSTED: 503
   };
 
@@ -297,6 +307,7 @@ const server = createServer(async (req, res) => {
         "/api/rooms/leave",
         "/api/rooms/blinds",
         "/api/rooms/start",
+        "/api/rooms/action",
         "/api/rooms/advance-phase",
         "/api/rooms/dissolve"
       ].includes(url.pathname)
@@ -434,6 +445,49 @@ const server = createServer(async (req, res) => {
           return;
         }
 
+        if (url.pathname === "/api/rooms/action") {
+          const { actorPlayerId, roomCode, actionType, amount } = body as {
+            actorPlayerId?: unknown;
+            roomCode?: unknown;
+            actionType?: unknown;
+            amount?: unknown;
+          };
+
+          if (typeof actorPlayerId !== "string") {
+            sendJson(res, 400, { error: "actorPlayerId must be a string." }, true);
+            return;
+          }
+
+          if (typeof roomCode !== "string") {
+            sendJson(res, 400, { error: "roomCode must be a string." }, true);
+            return;
+          }
+
+          if (typeof actionType !== "string") {
+            sendJson(res, 400, { error: "actionType must be a string." }, true);
+            return;
+          }
+
+          const action: { type: string; amount?: number } = { type: actionType };
+          if (amount !== undefined) {
+            if (typeof amount !== "number") {
+              sendJson(res, 400, { error: "amount must be a number when provided." }, true);
+              return;
+            }
+            action.amount = amount;
+          }
+
+          const result = roomStore.performAction(actorPlayerId, roomCode, action);
+          sendJson(res, 200, result, true);
+          publishRosterEvent({
+            roomCode: result.roomCode,
+            eventType: "action",
+            changedPlayerId: result.actedByPlayerId,
+            changedDisplayName: result.actedByDisplayName
+          });
+          return;
+        }
+
         if (url.pathname === "/api/rooms/advance-phase") {
           const { actorPlayerId, roomCode, expectedCurrentStreet } = body as {
             actorPlayerId?: unknown;
@@ -496,6 +550,7 @@ const server = createServer(async (req, res) => {
       } catch (error) {
         if (
           error instanceof RoomCreationError ||
+          error instanceof RoomActionError ||
           error instanceof RoomBlindConfigError ||
           error instanceof RoomJoinError ||
           error instanceof RoomLeaveError ||

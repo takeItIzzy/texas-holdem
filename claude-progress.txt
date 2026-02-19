@@ -583,3 +583,59 @@ Next candidate features:
 
 Open risks/blockers:
 - Dealer rotation currently occurs at hand completion and is represented for the next hand seat; full next-hand chip-settlement/reset integration remains in later hand lifecycle features.
+
+# Session 2026-02-20 00:57 CST
+Goal:
+- Implement F-010 legal action validation for fold/check/call/bet/raise/all-in with strict turn ownership and minimum-raise enforcement.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 143359b2957cece19113efbf419de5db2f39ecf6
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added typed action model in room store (`PlayerActionInput`, `PlayerActionType`) and `performAction` API with explicit action error codes.
+- Enforced active-turn ownership (`NOT_ACTOR_TURN`) and blocked actions for folded/all-in actors (`ACTION_NOT_ALLOWED`).
+- Enforced check/call legality against per-player contribution and highest bet (`CHECK_NOT_ALLOWED`, `CALL_NOT_ALLOWED`).
+- Enforced bet/raise amount rules with minimum raise tracking and stack constraints (`INVALID_BET_AMOUNT`, `INVALID_RAISE_AMOUNT`, `INSUFFICIENT_CHIPS`).
+- Implemented all-in handling for both call-short and raise-over-highest cases with minimum-raise update semantics.
+- Added per-hand betting runtime fields (`minimumRaiseAmount`, `currentBetByPlayerId`) and exposed them in room roster snapshots.
+- Added backend endpoint `POST /api/rooms/action`, request validation, SSE `action` event publishing, and status mapping for action error codes.
+- Added backend integration test covering turn ownership rejection, check/call restrictions, min-raise enforcement, stack-limit rejection, and all-in updates.
+- Flipped only F-010.passes from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend tests passed; backend includes new `performAction` integration test covering action-rule matrix
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: API e2e on backend `127.0.0.1:4174` (create -> join x2 -> start -> action error/success matrix; plus heads-up call-when-matched check)
+- key outputs: rejected codes matched expected (`NOT_ACTOR_TURN`, `CHECK_NOT_ALLOWED`, `INVALID_RAISE_AMOUNT`, `BET_NOT_ALLOWED_WHEN_HIGH_BET_EXISTS`, `INSUFFICIENT_CHIPS`, `CALL_NOT_ALLOWED`); success path confirmed `hostCall.amountCommitted=20`, `p1MinRaise.highestBet=40`, `p2AllIn.totalContribution=1000`, `minimumRaiseAmount=960`
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-010
+- key outputs: OK: only F-010.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-011
+
+Open risks/blockers:
+- Betting-round closure and street-advance settlement logic remain for F-011; current F-010 action execution rotates next actor but does not yet close rounds.
