@@ -1606,6 +1606,55 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires escalation for baseline/dev server checks.
 
+# Session 2026-02-20 06:24 CST
+Goal:
+- Fix room UI lifecycle lockup where, after showdown, host only had `dissolve` available and could not progress/finish/restart the hand flow.
+
+Current baseline check:
+- frontend test: pass
+- frontend build: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 65b9edeaa11d1869c64e3e6bf075ac74bd90a70d
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Added host lifecycle controls to room UI:
+  - `结算摊牌` button wired to `POST /api/rooms/resolve-showdown`.
+  - `完成本局` button wired to `POST /api/rooms/advance-phase` with `expectedCurrentStreet=showdown`.
+- Added unified lifecycle state sync (`syncLifecycleControls`) so `start/resolve/complete/leave` availability is derived consistently from `roomStatus/street/role/playerCount`.
+- Enabled `开始下一手` behavior from `in-hand + complete` state by allowing start button to re-enable when backend permits restart.
+- Added start-button player-count guard (`2..9`) to mirror backend `startGame` preconditions and prevent false-positive enabled state.
+- Extended room action help copy for `showdown` and `complete` states to avoid misleading “wait your turn” messaging.
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: `2/2` frontend tests passed.
+- commands: npm run build --workspace frontend
+- key outputs: frontend module-load and file checks passed.
+- commands: chrome-devtools-mcp end-to-end room flow on `http://127.0.0.1:5173`
+- key outputs:
+  - waiting(1 player): host `开始游戏` disabled (player-count guard effective).
+  - waiting(2 players): host `开始游戏` enabled.
+  - showdown: `结算摊牌` enabled, `完成本局` disabled.
+  - post-resolve: `结算摊牌` disabled, `完成本局` enabled.
+  - post-complete: state reached `complete`, lifecycle controls updated, and restart gating matched connected player count.
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (bug-fix session; feature list remains fully passing)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires escalation for baseline/dev server checks.
+
 # Session 2026-02-20 05:51 CST
 Goal:
 - Repair failing initializer baseline after localized smoke assertion drift and confirm application completion status.

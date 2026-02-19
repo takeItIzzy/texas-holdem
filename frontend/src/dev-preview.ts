@@ -60,7 +60,7 @@ function renderApiBaseScript(): string {
 
 const backendTargetHint = configuredApiBaseUrl
   ? configuredApiBaseUrl
-  : "auto-resolve current host on port " + String(resolvedBackendPort);
+  : "自动使用当前主机，端口 " + String(resolvedBackendPort);
 
 const styles = `
 :root {
@@ -412,7 +412,7 @@ function htmlLayout(opts: {
   script?: string;
 }): string {
   return `<!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -423,11 +423,11 @@ function htmlLayout(opts: {
     <main class="shell">
       <section class="panel">
         <header class="hero">
-          <span class="badge">Party local mode</span>
+          <span class="badge">本地牌局模式</span>
           <h1>${opts.title}</h1>
           <p>${opts.subtitle}</p>
-          <p class="tip">Backend target: ${backendTargetHint}</p>
-          <p class="tip">Share URL: <code data-testid="share-url-text">loading...</code></p>
+          <p class="tip">后端地址：${backendTargetHint}</p>
+          <p class="tip">分享链接：<code data-testid="share-url-text">加载中...</code></p>
         </header>
         <section class="content">
           ${opts.body}
@@ -449,22 +449,22 @@ function htmlLayout(opts: {
 
 function lobbyPage(): string {
   return htmlLayout({
-    title: "Texas Holdem Party Local",
+    title: "德州扑克本地派对",
     route: "lobby",
-    subtitle: "Mobile-first lobby shell for host create-room and player join-room flows.",
+    subtitle: "面向手机优化的大厅：房主建房，玩家输码加入。",
     body: `
-      <nav class="stack" aria-label="Lobby actions">
+      <nav class="stack" aria-label="大厅操作">
         <a class="cta" href="/create-room" data-testid="cta-create-room">
           <span>
-            <strong>Create room</strong><br />
-            <span>Host starts a new table and gets a six-digit key</span>
+            <strong>创建房间</strong><br />
+            <span>房主开启新牌桌并获取六位房间码</span>
           </span>
           <span class="arrow">→</span>
         </a>
         <a class="cta" href="/join-room" data-testid="cta-join-room">
           <span>
-            <strong>Join room</strong><br />
-            <span>Players enter a key and join from mobile or desktop</span>
+            <strong>加入房间</strong><br />
+            <span>玩家输入房间码，可用手机或电脑加入</span>
           </span>
           <span class="arrow">→</span>
         </a>
@@ -491,28 +491,433 @@ ${renderApiBaseScript()}
   }
 
   const SAFE_ERROR_MESSAGE_BY_CODE = {
-    ROOM_NOT_FOUND: "Room is unavailable. Ask host to create a new room key.",
-    ROOM_NOT_JOINABLE: "Room is no longer accepting joins.",
-    ROOM_NOT_WAITING: "This action is only available before the hand starts.",
-    ROOM_NOT_IN_HAND: "This action is only available during an active hand.",
-    HOST_ONLY_ACTION: "Only the host can perform this action.",
-    NOT_ACTOR_TURN: "Wait for your turn before acting.",
-    ACTION_NOT_ALLOWED: "This action is not allowed right now.",
-    CHECK_NOT_ALLOWED: "Check is not available in this state.",
-    CALL_NOT_ALLOWED: "Call is not available in this state.",
-    INVALID_BET_AMOUNT: "Bet amount is invalid for the current state.",
-    INVALID_RAISE_AMOUNT: "Raise amount is invalid for the current state.",
-    INSUFFICIENT_CHIPS: "Insufficient chips for this action.",
-    BLIND_VALUE_INVALID: "Blind values must be valid positive integers with small blind <= big blind.",
-    ACTION_SEQUENCE_INVALID: "Action sequence is out of sync. Reload the room and retry.",
-    RECONNECT_TOKEN_INVALID: "Session expired. Rejoin the room from lobby.",
-    DISPLAY_NAME_MISMATCH: "Reconnect name mismatch. Use the original session name.",
-    ROOM_REQUEST_FAILED: "Server request failed. Retry in a moment.",
-    API_ROUTE_NOT_FOUND: "API route is unavailable in this local build.",
-    REQUEST_JSON_INVALID: "Request payload is invalid JSON.",
-    REQUEST_BODY_TOO_LARGE: "Request payload is too large.",
-    JOIN_RATE_LIMITED: "Too many invalid join attempts. Wait briefly and retry.",
-    STREAM_INTERRUPTED: "Realtime connection interrupted. Waiting for reconnection..."
+    ROOM_NOT_FOUND: "房间不可用，请让房主重新创建房间码。",
+    ROOM_NOT_JOINABLE: "房间已停止接受加入。",
+    ROOM_NOT_WAITING: "该操作只能在手牌开始前执行。",
+    ROOM_NOT_IN_HAND: "该操作只能在进行中的手牌里执行。",
+    HOST_ONLY_ACTION: "仅房主可执行该操作。",
+    NOT_ACTOR_TURN: "还没轮到你行动，请稍候。",
+    ACTION_NOT_ALLOWED: "当前状态不允许此操作。",
+    CHECK_NOT_ALLOWED: "当前状态不可过牌。",
+    CALL_NOT_ALLOWED: "当前状态不可跟注。",
+    INVALID_BET_AMOUNT: "下注金额不符合当前状态。",
+    INVALID_RAISE_AMOUNT: "加注金额不符合当前状态。",
+    INSUFFICIENT_CHIPS: "筹码不足，无法执行该操作。",
+    BLIND_VALUE_INVALID: "盲注必须为正整数，且小盲 <= 大盲。",
+    ACTION_SEQUENCE_INVALID: "行动序列不同步，请刷新房间后重试。",
+    RECONNECT_TOKEN_INVALID: "会话已过期，请返回大厅重新加入。",
+    DISPLAY_NAME_MISMATCH: "重连昵称不匹配，请使用原会话昵称。",
+    ROOM_REQUEST_FAILED: "服务器请求失败，请稍后重试。",
+    API_ROUTE_NOT_FOUND: "本地构建中该 API 路由不可用。",
+    REQUEST_JSON_INVALID: "请求体不是有效 JSON。",
+    REQUEST_BODY_TOO_LARGE: "请求体过大。",
+    JOIN_RATE_LIMITED: "无效加入尝试过多，请稍后再试。",
+    STREAM_INTERRUPTED: "实时连接已中断，正在等待重连..."
+  };
+
+  const getPayloadErrorCode = (payload) => {
+    if (payload && typeof payload === "object" && typeof payload.code === "string") {
+      return payload.code;
+    }
+    return null;
+  };
+
+  const buildSafeServerError = (payload, fallbackMessage) => {
+    const errorCode = getPayloadErrorCode(payload);
+    const safeMessage =
+      errorCode && typeof SAFE_ERROR_MESSAGE_BY_CODE[errorCode] === "string"
+        ? SAFE_ERROR_MESSAGE_BY_CODE[errorCode]
+        : fallbackMessage;
+    const wrapped = new Error(safeMessage);
+    if (errorCode) {
+      wrapped.code = errorCode;
+    }
+    return wrapped;
+  };
+
+  const showError = (message) => {
+    if (!errorBox) {
+      return;
+    }
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+  };
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    if (errorBox) {
+      errorBox.hidden = true;
+      errorBox.textContent = "";
+    }
+
+    const displayName = nameInput.value.trim();
+    if (!displayName) {
+      showError("请输入房主昵称。");
+      return;
+    }
+
+    if (displayName.length > 24) {
+      showError("昵称长度不能超过 24 个字符。");
+      return;
+    }
+
+    if (!/^[\\p{L}\\p{N} ._'-]+$/u.test(displayName)) {
+      showError("昵称仅支持字母、数字、空格、句点、单引号、下划线和连字符。");
+      return;
+    }
+
+    if (submitButton instanceof HTMLButtonElement) {
+      submitButton.disabled = true;
+      submitButton.textContent = "正在创建房间...";
+    }
+
+    try {
+      const response = await fetch(apiBaseUrl + "/api/rooms", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ displayName })
+      });
+
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch {
+        payload = {};
+      }
+
+      if (!response.ok) {
+        const fallbackMessage = "暂时无法创建房间。";
+        throw buildSafeServerError(payload, fallbackMessage);
+      }
+
+      const roomCode =
+        payload && typeof payload.roomCode === "string" ? payload.roomCode : "";
+      const hostPlayerId =
+        payload && typeof payload.hostPlayerId === "string" ? payload.hostPlayerId : "";
+      const hostDisplayName =
+        payload && typeof payload.hostDisplayName === "string"
+          ? payload.hostDisplayName
+          : displayName;
+      const reconnectToken =
+        payload && typeof payload.reconnectToken === "string" ? payload.reconnectToken : "";
+
+      if (!roomCode || !hostPlayerId || !reconnectToken) {
+        throw new Error("后端返回缺少房间凭据。");
+      }
+
+      const params = new URLSearchParams({
+        roomCode,
+        playerId: hostPlayerId,
+        displayName: hostDisplayName,
+        reconnectToken,
+        role: "host"
+      });
+
+      window.location.assign("/room?" + params.toString());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "创建房间时发生未知错误。";
+      showError(message);
+    } finally {
+      if (submitButton instanceof HTMLButtonElement) {
+        submitButton.disabled = false;
+        submitButton.textContent = "创建房间码";
+      }
+    }
+  });
+})();
+</script>`;
+
+  return htmlLayout({
+    title: "创建房间",
+    route: "create-room",
+    subtitle: "房主输入昵称后进入实时房间等待区，并生成房间码。",
+    body: `
+      <form aria-label="创建房间表单" data-testid="create-room-form">
+        <label>
+          房主昵称
+          <input type="text" placeholder="例如：Alex" maxlength="24" data-testid="host-display-name" />
+        </label>
+        <button type="submit" data-testid="create-room-submit">创建房间码</button>
+      </form>
+      <p class="inline-error" data-testid="create-room-error" hidden></p>
+      <a class="alt-link" href="/" data-testid="back-lobby-link">← 返回大厅</a>
+    `,
+    script
+  });
+}
+
+function joinRoomPage(): string {
+  const script = `<script>
+(() => {
+${renderApiBaseScript()}
+  const form = document.querySelector('[data-testid="join-room-form"]');
+  if (!form) {
+    return;
+  }
+
+  const nameInput = document.querySelector('[data-testid="join-player-name"]');
+  const roomCodeInput = document.querySelector('[data-testid="join-room-code"]');
+  const submitButton = document.querySelector('[data-testid="join-room-submit"]');
+  const errorBox = document.querySelector('[data-testid="join-room-error"]');
+
+  if (!(nameInput instanceof HTMLInputElement) || !(roomCodeInput instanceof HTMLInputElement)) {
+    return;
+  }
+
+  const SAFE_ERROR_MESSAGE_BY_CODE = {
+    ROOM_NOT_FOUND: "房间不存在，请确认房间码后重试。",
+    ROOM_NOT_JOINABLE: "房间当前不可加入。",
+    DISPLAY_NAME_INVALID_CHARACTERS: "昵称仅支持字母、数字、空格、句点、单引号、下划线和连字符。",
+    DISPLAY_NAME_TYPE_INVALID: "昵称格式不正确。",
+    ROOM_CODE_TYPE_INVALID: "房间码格式不正确。",
+    REQUEST_BODY_INVALID: "请求参数不完整。",
+    REQUEST_JSON_INVALID: "请求体不是有效 JSON。",
+    REQUEST_BODY_TOO_LARGE: "请求体过大。",
+    JOIN_RATE_LIMITED: "加入尝试过于频繁，请稍后再试。"
+  };
+
+  const getPayloadErrorCode = (payload) => {
+    if (payload && typeof payload === "object" && typeof payload.code === "string") {
+      return payload.code;
+    }
+    return null;
+  };
+
+  const buildSafeServerError = (payload, fallbackMessage) => {
+    const errorCode = getPayloadErrorCode(payload);
+    const safeMessage =
+      errorCode && typeof SAFE_ERROR_MESSAGE_BY_CODE[errorCode] === "string"
+        ? SAFE_ERROR_MESSAGE_BY_CODE[errorCode]
+        : fallbackMessage;
+    const wrapped = new Error(safeMessage);
+    if (errorCode) {
+      wrapped.code = errorCode;
+    }
+    return wrapped;
+  };
+
+  const showError = (message) => {
+    if (!errorBox) {
+      return;
+    }
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+  };
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    if (errorBox) {
+      errorBox.hidden = true;
+      errorBox.textContent = "";
+    }
+
+    const displayName = nameInput.value.trim();
+    const roomCode = roomCodeInput.value.trim();
+
+    if (!displayName) {
+      showError("请输入你的昵称。");
+      return;
+    }
+
+    if (displayName.length > 24) {
+      showError("昵称长度不能超过 24 个字符。");
+      return;
+    }
+
+    if (!/^[\\p{L}\\p{N} ._'-]+$/u.test(displayName)) {
+      showError("昵称仅支持字母、数字、空格、句点、单引号、下划线和连字符。");
+      return;
+    }
+
+    if (!/^\\d{6}$/.test(roomCode)) {
+      showError("房间码必须是 6 位数字。");
+      return;
+    }
+
+    if (submitButton instanceof HTMLButtonElement) {
+      submitButton.disabled = true;
+      submitButton.textContent = "正在加入房间...";
+    }
+
+    try {
+      const response = await fetch(apiBaseUrl + "/api/rooms/join", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ displayName, roomCode })
+      });
+
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch {
+        payload = {};
+      }
+
+      if (!response.ok) {
+        const fallbackMessage = "暂时无法加入房间。";
+        throw buildSafeServerError(payload, fallbackMessage);
+      }
+
+      const joinedPlayerId =
+        payload && typeof payload.joinedPlayerId === "string" ? payload.joinedPlayerId : "";
+      const joinedDisplayName =
+        payload && typeof payload.joinedDisplayName === "string"
+          ? payload.joinedDisplayName
+          : displayName;
+      const responseRoomCode =
+        payload && typeof payload.roomCode === "string" ? payload.roomCode : roomCode;
+      const reconnectToken =
+        payload && typeof payload.reconnectToken === "string" ? payload.reconnectToken : "";
+
+      if (!joinedPlayerId || !reconnectToken) {
+        throw new Error("后端返回缺少玩家会话标识。");
+      }
+
+      const params = new URLSearchParams({
+        roomCode: responseRoomCode,
+        playerId: joinedPlayerId,
+        displayName: joinedDisplayName,
+        reconnectToken,
+        role: "player"
+      });
+
+      window.location.assign("/room?" + params.toString());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "加入房间时发生未知错误。";
+      showError(message);
+    } finally {
+      if (submitButton instanceof HTMLButtonElement) {
+        submitButton.disabled = false;
+        submitButton.textContent = "加入房间";
+      }
+    }
+  });
+})();
+</script>`;
+
+  return htmlLayout({
+    title: "加入房间",
+    route: "join-room",
+    subtitle: "输入房间码后进入实时同步等待区。",
+    body: `
+      <form aria-label="加入房间表单" data-testid="join-room-form">
+        <label>
+          玩家昵称
+          <input
+            type="text"
+            placeholder="例如：Mia"
+            maxlength="24"
+            data-testid="join-player-name"
+          />
+        </label>
+        <label>
+          六位房间码
+          <input
+            type="text"
+            inputmode="numeric"
+            maxlength="6"
+            placeholder="123456"
+            data-testid="join-room-code"
+          />
+        </label>
+        <button type="submit" data-testid="join-room-submit">加入房间</button>
+      </form>
+      <p class="inline-error" data-testid="join-room-error" hidden></p>
+      <a class="alt-link" href="/" data-testid="back-lobby-link">← 返回大厅</a>
+    `,
+    script
+  });
+}
+
+function roomPage(): string {
+  const script = `<script>
+(() => {
+${renderApiBaseScript()}
+  const params = new URLSearchParams(window.location.search);
+  let roomCode = (params.get("roomCode") || "").trim();
+  let reconnectToken = (params.get("reconnectToken") || "").trim();
+  let activePlayerId = (params.get("playerId") || "").trim();
+  let activeDisplayName = (params.get("displayName") || "").trim();
+  let activeRole = (params.get("role") || "player").trim() === "host" ? "host" : "player";
+
+  const roomCodeValue = document.querySelector('[data-testid="room-code-value"]');
+  const roleValue = document.querySelector('[data-testid="room-role-value"]');
+  const statusValue = document.querySelector('[data-testid="room-status-value"]');
+  const playerValue = document.querySelector('[data-testid="room-player-value"]');
+  const playerCountValue = document.querySelector('[data-testid="room-player-count"]');
+  const eventValue = document.querySelector('[data-testid="room-last-event"]');
+  const rosterList = document.querySelector('[data-testid="room-live-roster"]');
+  const blindConfigCard = document.querySelector('[data-testid="blind-config-card"]');
+  const blindCurrentValue = document.querySelector('[data-testid="blind-current-value"]');
+  const blindSmallInput = document.querySelector('[data-testid="blind-small-input"]');
+  const blindBigInput = document.querySelector('[data-testid="blind-big-input"]');
+  const blindApplyButton = document.querySelector('[data-testid="blind-apply-submit"]');
+  const blindConfigHelp = document.querySelector('[data-testid="blind-config-help"]');
+  const streetValue = document.querySelector('[data-testid="table-street-value"]');
+  const turnValue = document.querySelector('[data-testid="table-turn-value"]');
+  const potValue = document.querySelector('[data-testid="table-pot-value"]');
+  const communityCards = document.querySelector('[data-testid="table-community-cards"]');
+  const holeCards = document.querySelector('[data-testid="table-hole-cards"]');
+  const seatGrid = document.querySelector('[data-testid="table-seat-grid"]');
+  const actionHelp = document.querySelector('[data-testid="action-bar-help"]');
+  const actionAmountInput = document.querySelector('[data-testid="action-amount-input"]');
+  const foldButton = document.querySelector('[data-testid="action-fold"]');
+  const checkButton = document.querySelector('[data-testid="action-check"]');
+  const callButton = document.querySelector('[data-testid="action-call"]');
+  const betButton = document.querySelector('[data-testid="action-bet"]');
+  const raiseButton = document.querySelector('[data-testid="action-raise"]');
+  const allInButton = document.querySelector('[data-testid="action-all-in"]');
+  const errorBox = document.querySelector('[data-testid="room-live-error"]');
+  const hostDiagnosticsCard = document.querySelector('[data-testid="host-diagnostics-card"]');
+  const hostDiagnosticsList = document.querySelector('[data-testid="host-diagnostics-list"]');
+  const hostDiagnosticsEmpty = document.querySelector('[data-testid="host-diagnostics-empty"]');
+  const startButton = document.querySelector('[data-testid="start-game-submit"]');
+  const resolveShowdownButton = document.querySelector('[data-testid="resolve-showdown-submit"]');
+  const completeHandButton = document.querySelector('[data-testid="complete-hand-submit"]');
+  const dissolveButton = document.querySelector('[data-testid="dissolve-room-submit"]');
+  const leaveButton = document.querySelector('[data-testid="leave-room-submit"]');
+  const actionButtons = [foldButton, checkButton, callButton, betButton, raiseButton, allInButton];
+
+  let stream = null;
+  let roomClosed = false;
+  let actionInFlight = false;
+  let blindConfigInFlight = false;
+  let blindInputsDirty = false;
+  let latestRoster = null;
+  let latestHandView = null;
+  let currentRoomStatus = "waiting";
+  const HOST_DIAGNOSTIC_LIMIT = 10;
+  const hostDiagnostics = [];
+
+  const SAFE_ERROR_MESSAGE_BY_CODE = {
+    ROOM_NOT_FOUND: "房间不存在，请确认房间码后重试。",
+    ROOM_NOT_JOINABLE: "房间当前不可加入。",
+    ROOM_NOT_WAITING: "该操作只能在手牌开始前执行。",
+    ROOM_NOT_IN_HAND: "该操作只能在进行中的手牌里执行。",
+    HOST_ONLY_ACTION: "仅房主可执行该操作。",
+    NOT_ACTOR_TURN: "还没轮到你行动，请稍候。",
+    ACTION_NOT_ALLOWED: "当前状态不允许此操作。",
+    CHECK_NOT_ALLOWED: "当前状态不可过牌。",
+    CALL_NOT_ALLOWED: "当前状态不可跟注。",
+    INVALID_BET_AMOUNT: "下注金额不符合当前状态。",
+    INVALID_RAISE_AMOUNT: "加注金额不符合当前状态。",
+    INSUFFICIENT_CHIPS: "筹码不足，无法执行该操作。",
+    BLIND_VALUE_INVALID: "盲注必须为正整数，且小盲 <= 大盲。",
+    ACTION_SEQUENCE_INVALID: "行动序列不同步，请刷新房间后重试。",
+    RECONNECT_TOKEN_INVALID: "会话已过期，请返回大厅重新加入。",
+    DISPLAY_NAME_MISMATCH: "重连昵称不匹配，请使用原会话昵称。",
+    ROOM_REQUEST_FAILED: "服务器请求失败，请稍后重试。",
+    API_ROUTE_NOT_FOUND: "本地构建中该 API 路由不可用。",
+    REQUEST_JSON_INVALID: "请求体不是有效 JSON。",
+    REQUEST_BODY_TOO_LARGE: "请求体过大。",
+    JOIN_RATE_LIMITED: "加入尝试过于频繁，请稍后再试。",
+    STREAM_INTERRUPTED: "实时连接已中断，正在等待重连..."
   };
 
   const getPayloadErrorCode = (payload) => {
@@ -564,7 +969,7 @@ ${renderApiBaseScript()}
     hostDiagnosticsList.innerHTML = "";
     if (hostDiagnostics.length === 0) {
       hostDiagnosticsEmpty.hidden = false;
-      hostDiagnosticsEmpty.textContent = "No runtime errors captured for this host session.";
+      hostDiagnosticsEmpty.textContent = "当前房主会话暂无运行时错误。";
       return;
     }
 
@@ -573,7 +978,16 @@ ${renderApiBaseScript()}
     for (const entry of hostDiagnostics) {
       const item = document.createElement("li");
       const codePrefix = entry.code ? "[" + entry.code + "] " : "";
-      item.textContent = entry.ts + " • " + entry.category + " • " + codePrefix + entry.message;
+      const categoryLabelByType = {
+        runtime: "运行时",
+        game: "对局",
+        transport: "网络"
+      };
+      const categoryLabel =
+        typeof categoryLabelByType[entry.category] === "string"
+          ? categoryLabelByType[entry.category]
+          : entry.category;
+      item.textContent = entry.ts + " • " + categoryLabel + " • " + codePrefix + entry.message;
       hostDiagnosticsList.appendChild(item);
     }
   };
@@ -608,335 +1022,6 @@ ${renderApiBaseScript()}
     recordHostDiagnostic(category, message, code);
   };
 
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-
-    if (errorBox) {
-      errorBox.hidden = true;
-      errorBox.textContent = "";
-    }
-
-    const displayName = nameInput.value.trim();
-    if (!displayName) {
-      showError("Please enter a host display name.");
-      return;
-    }
-
-    if (displayName.length > 24) {
-      showError("Display name must be 24 characters or fewer.");
-      return;
-    }
-
-    if (!/^[\\p{L}\\p{N} ._'-]+$/u.test(displayName)) {
-      showError("Display name can only use letters, numbers, spaces, periods, apostrophes, underscores, and hyphens.");
-      return;
-    }
-
-    if (submitButton instanceof HTMLButtonElement) {
-      submitButton.disabled = true;
-      submitButton.textContent = "Creating room...";
-    }
-
-    try {
-      const response = await fetch(apiBaseUrl + "/api/rooms", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ displayName })
-      });
-
-      let payload = {};
-      try {
-        payload = await response.json();
-      } catch {
-        payload = {};
-      }
-
-      if (!response.ok) {
-        const fallbackMessage = "Unable to create room right now.";
-        const message =
-          payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
-        throw new Error(message);
-      }
-
-      const roomCode =
-        payload && typeof payload.roomCode === "string" ? payload.roomCode : "";
-      const hostPlayerId =
-        payload && typeof payload.hostPlayerId === "string" ? payload.hostPlayerId : "";
-      const hostDisplayName =
-        payload && typeof payload.hostDisplayName === "string"
-          ? payload.hostDisplayName
-          : displayName;
-      const reconnectToken =
-        payload && typeof payload.reconnectToken === "string" ? payload.reconnectToken : "";
-
-      if (!roomCode || !hostPlayerId || !reconnectToken) {
-        throw new Error("Backend response missing room credentials.");
-      }
-
-      const params = new URLSearchParams({
-        roomCode,
-        playerId: hostPlayerId,
-        displayName: hostDisplayName,
-        reconnectToken,
-        role: "host"
-      });
-
-      window.location.assign("/room?" + params.toString());
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Unexpected error while creating room.";
-      showError(message);
-    } finally {
-      if (submitButton instanceof HTMLButtonElement) {
-        submitButton.disabled = false;
-        submitButton.textContent = "Create room key";
-      }
-    }
-  });
-})();
-</script>`;
-
-  return htmlLayout({
-    title: "Create Room",
-    route: "create-room",
-    subtitle: "Host enters a name and moves into live room waiting area with generated key.",
-    body: `
-      <form aria-label="Create room form" data-testid="create-room-form">
-        <label>
-          Host display name
-          <input type="text" placeholder="e.g. Alex" maxlength="24" data-testid="host-display-name" />
-        </label>
-        <button type="submit" data-testid="create-room-submit">Create room key</button>
-      </form>
-      <p class="inline-error" data-testid="create-room-error" hidden></p>
-      <a class="alt-link" href="/" data-testid="back-lobby-link">← Back to lobby</a>
-    `,
-    script
-  });
-}
-
-function joinRoomPage(): string {
-  const script = `<script>
-(() => {
-${renderApiBaseScript()}
-  const form = document.querySelector('[data-testid="join-room-form"]');
-  if (!form) {
-    return;
-  }
-
-  const nameInput = document.querySelector('[data-testid="join-player-name"]');
-  const roomCodeInput = document.querySelector('[data-testid="join-room-code"]');
-  const submitButton = document.querySelector('[data-testid="join-room-submit"]');
-  const errorBox = document.querySelector('[data-testid="join-room-error"]');
-
-  if (!(nameInput instanceof HTMLInputElement) || !(roomCodeInput instanceof HTMLInputElement)) {
-    return;
-  }
-
-  const showError = (message) => {
-    if (!errorBox) {
-      return;
-    }
-    errorBox.textContent = message;
-    errorBox.hidden = false;
-  };
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-
-    if (errorBox) {
-      errorBox.hidden = true;
-      errorBox.textContent = "";
-    }
-
-    const displayName = nameInput.value.trim();
-    const roomCode = roomCodeInput.value.trim();
-
-    if (!displayName) {
-      showError("Please enter your display name.");
-      return;
-    }
-
-    if (displayName.length > 24) {
-      showError("Display name must be 24 characters or fewer.");
-      return;
-    }
-
-    if (!/^[\\p{L}\\p{N} ._'-]+$/u.test(displayName)) {
-      showError("Display name can only use letters, numbers, spaces, periods, apostrophes, underscores, and hyphens.");
-      return;
-    }
-
-    if (!/^\\d{6}$/.test(roomCode)) {
-      showError("Room key must be exactly six numeric digits.");
-      return;
-    }
-
-    if (submitButton instanceof HTMLButtonElement) {
-      submitButton.disabled = true;
-      submitButton.textContent = "Joining room...";
-    }
-
-    try {
-      const response = await fetch(apiBaseUrl + "/api/rooms/join", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ displayName, roomCode })
-      });
-
-      let payload = {};
-      try {
-        payload = await response.json();
-      } catch {
-        payload = {};
-      }
-
-      if (!response.ok) {
-        const fallbackMessage = "Unable to join room right now.";
-        const message =
-          payload && typeof payload.error === "string" ? payload.error : fallbackMessage;
-        throw new Error(message);
-      }
-
-      const joinedPlayerId =
-        payload && typeof payload.joinedPlayerId === "string" ? payload.joinedPlayerId : "";
-      const joinedDisplayName =
-        payload && typeof payload.joinedDisplayName === "string"
-          ? payload.joinedDisplayName
-          : displayName;
-      const responseRoomCode =
-        payload && typeof payload.roomCode === "string" ? payload.roomCode : roomCode;
-      const reconnectToken =
-        payload && typeof payload.reconnectToken === "string" ? payload.reconnectToken : "";
-
-      if (!joinedPlayerId || !reconnectToken) {
-        throw new Error("Backend response missing player session id.");
-      }
-
-      const params = new URLSearchParams({
-        roomCode: responseRoomCode,
-        playerId: joinedPlayerId,
-        displayName: joinedDisplayName,
-        reconnectToken,
-        role: "player"
-      });
-
-      window.location.assign("/room?" + params.toString());
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Unexpected error while joining room.";
-      showError(message);
-    } finally {
-      if (submitButton instanceof HTMLButtonElement) {
-        submitButton.disabled = false;
-        submitButton.textContent = "Join room";
-      }
-    }
-  });
-})();
-</script>`;
-
-  return htmlLayout({
-    title: "Join Room",
-    route: "join-room",
-    subtitle: "Enter room key and move into synchronized waiting area.",
-    body: `
-      <form aria-label="Join room form" data-testid="join-room-form">
-        <label>
-          Player display name
-          <input
-            type="text"
-            placeholder="e.g. Mia"
-            maxlength="24"
-            data-testid="join-player-name"
-          />
-        </label>
-        <label>
-          Six-digit room key
-          <input
-            type="text"
-            inputmode="numeric"
-            maxlength="6"
-            placeholder="123456"
-            data-testid="join-room-code"
-          />
-        </label>
-        <button type="submit" data-testid="join-room-submit">Join room</button>
-      </form>
-      <p class="inline-error" data-testid="join-room-error" hidden></p>
-      <a class="alt-link" href="/" data-testid="back-lobby-link">← Back to lobby</a>
-    `,
-    script
-  });
-}
-
-function roomPage(): string {
-  const script = `<script>
-(() => {
-${renderApiBaseScript()}
-  const params = new URLSearchParams(window.location.search);
-  let roomCode = (params.get("roomCode") || "").trim();
-  let reconnectToken = (params.get("reconnectToken") || "").trim();
-  let activePlayerId = (params.get("playerId") || "").trim();
-  let activeDisplayName = (params.get("displayName") || "").trim();
-  let activeRole = (params.get("role") || "player").trim() === "host" ? "host" : "player";
-
-  const roomCodeValue = document.querySelector('[data-testid="room-code-value"]');
-  const roleValue = document.querySelector('[data-testid="room-role-value"]');
-  const statusValue = document.querySelector('[data-testid="room-status-value"]');
-  const playerValue = document.querySelector('[data-testid="room-player-value"]');
-  const playerCountValue = document.querySelector('[data-testid="room-player-count"]');
-  const eventValue = document.querySelector('[data-testid="room-last-event"]');
-  const rosterList = document.querySelector('[data-testid="room-live-roster"]');
-  const blindConfigCard = document.querySelector('[data-testid="blind-config-card"]');
-  const blindCurrentValue = document.querySelector('[data-testid="blind-current-value"]');
-  const blindSmallInput = document.querySelector('[data-testid="blind-small-input"]');
-  const blindBigInput = document.querySelector('[data-testid="blind-big-input"]');
-  const blindApplyButton = document.querySelector('[data-testid="blind-apply-submit"]');
-  const blindConfigHelp = document.querySelector('[data-testid="blind-config-help"]');
-  const streetValue = document.querySelector('[data-testid="table-street-value"]');
-  const turnValue = document.querySelector('[data-testid="table-turn-value"]');
-  const potValue = document.querySelector('[data-testid="table-pot-value"]');
-  const communityCards = document.querySelector('[data-testid="table-community-cards"]');
-  const holeCards = document.querySelector('[data-testid="table-hole-cards"]');
-  const seatGrid = document.querySelector('[data-testid="table-seat-grid"]');
-  const actionHelp = document.querySelector('[data-testid="action-bar-help"]');
-  const actionAmountInput = document.querySelector('[data-testid="action-amount-input"]');
-  const foldButton = document.querySelector('[data-testid="action-fold"]');
-  const checkButton = document.querySelector('[data-testid="action-check"]');
-  const callButton = document.querySelector('[data-testid="action-call"]');
-  const betButton = document.querySelector('[data-testid="action-bet"]');
-  const raiseButton = document.querySelector('[data-testid="action-raise"]');
-  const allInButton = document.querySelector('[data-testid="action-all-in"]');
-  const errorBox = document.querySelector('[data-testid="room-live-error"]');
-  const hostDiagnosticsCard = document.querySelector('[data-testid="host-diagnostics-card"]');
-  const hostDiagnosticsList = document.querySelector('[data-testid="host-diagnostics-list"]');
-  const hostDiagnosticsEmpty = document.querySelector('[data-testid="host-diagnostics-empty"]');
-  const startButton = document.querySelector('[data-testid="start-game-submit"]');
-  const dissolveButton = document.querySelector('[data-testid="dissolve-room-submit"]');
-  const leaveButton = document.querySelector('[data-testid="leave-room-submit"]');
-  const actionButtons = [foldButton, checkButton, callButton, betButton, raiseButton, allInButton];
-
-  let stream = null;
-  let roomClosed = false;
-  let actionInFlight = false;
-  let blindConfigInFlight = false;
-  let blindInputsDirty = false;
-  let latestRoster = null;
-  let latestHandView = null;
-  const HOST_DIAGNOSTIC_LIMIT = 10;
-  const hostDiagnostics = [];
-
-  const showError = (message) => {
-    if (!errorBox) {
-      return;
-    }
-    errorBox.textContent = message;
-    errorBox.hidden = false;
-  };
-
   const clearError = () => {
     if (!errorBox) {
       return;
@@ -952,17 +1037,40 @@ ${renderApiBaseScript()}
   };
 
   const setStatus = (status) => {
+    const normalizedStatus = typeof status === "string" && status.length > 0 ? status : "waiting";
+    currentRoomStatus = normalizedStatus;
     if (!statusValue) {
       return;
     }
-    statusValue.textContent = typeof status === "string" && status.length > 0 ? status : "waiting";
+    const labelByStatus = {
+      waiting: "等待中",
+      "in-hand": "手牌进行中",
+      dissolved: "已解散",
+      showdown: "摊牌中",
+      complete: "本局完成"
+    };
+    statusValue.textContent =
+      typeof labelByStatus[normalizedStatus] === "string"
+        ? labelByStatus[normalizedStatus]
+        : normalizedStatus;
   };
 
   const formatStreet = (street) => {
     if (typeof street !== "string" || street.length === 0) {
-      return "lobby";
+      return "大厅";
     }
-    return street.replaceAll("-", " ").toUpperCase();
+    const labelByStreet = {
+      lobby: "大厅",
+      preflop: "翻牌前",
+      flop: "翻牌",
+      turn: "转牌",
+      river: "河牌",
+      showdown: "摊牌",
+      complete: "完成"
+    };
+    return typeof labelByStreet[street] === "string"
+      ? labelByStreet[street]
+      : street.replaceAll("-", " ");
   };
 
   const formatCard = (card) => {
@@ -1010,7 +1118,7 @@ ${renderApiBaseScript()}
 
   const setRoleLabel = () => {
     if (roleValue) {
-      roleValue.textContent = activeRole === "host" ? "Host" : "Player";
+      roleValue.textContent = activeRole === "host" ? "房主" : "玩家";
     }
   };
 
@@ -1020,6 +1128,12 @@ ${renderApiBaseScript()}
     }
     if (startButton instanceof HTMLButtonElement) {
       startButton.hidden = activeRole !== "host";
+    }
+    if (resolveShowdownButton instanceof HTMLButtonElement) {
+      resolveShowdownButton.hidden = activeRole !== "host";
+    }
+    if (completeHandButton instanceof HTMLButtonElement) {
+      completeHandButton.hidden = activeRole !== "host";
     }
     if (dissolveButton instanceof HTMLButtonElement) {
       dissolveButton.hidden = activeRole !== "host";
@@ -1033,8 +1147,71 @@ ${renderApiBaseScript()}
     renderHostDiagnostics();
   };
 
+  const syncLifecycleControls = () => {
+    const hasRoster = !!latestRoster;
+    const roomStatus =
+      latestRoster && typeof latestRoster.roomStatus === "string"
+        ? latestRoster.roomStatus
+        : currentRoomStatus;
+    const street =
+      latestRoster && typeof latestRoster.street === "string"
+        ? latestRoster.street
+        : "lobby";
+    const showdownResolved =
+      !!(
+        latestRoster &&
+        latestRoster.showdownSummary &&
+        typeof latestRoster.showdownSummary === "object"
+      );
+    const connectedPlayerCount =
+      latestRoster && typeof latestRoster.playerCount === "number" ? latestRoster.playerCount : 0;
+    const hasValidStartPlayerCount = connectedPlayerCount >= 2 && connectedPlayerCount <= 9;
+    const isHost = activeRole === "host";
+    const isCompleteState = roomStatus === "in-hand" && street === "complete";
+    const isShowdownState = roomStatus === "in-hand" && street === "showdown";
+
+    if (leaveButton instanceof HTMLButtonElement) {
+      leaveButton.disabled =
+        roomClosed || !hasRoster || actionInFlight || blindConfigInFlight || isHost || roomStatus !== "waiting";
+    }
+
+    if (startButton instanceof HTMLButtonElement) {
+      startButton.textContent = isCompleteState ? "开始下一手" : "开始游戏";
+      startButton.disabled =
+        roomClosed ||
+        !hasRoster ||
+        actionInFlight ||
+        blindConfigInFlight ||
+        !isHost ||
+        !hasValidStartPlayerCount ||
+        (roomStatus !== "waiting" && !isCompleteState);
+    }
+
+    if (resolveShowdownButton instanceof HTMLButtonElement) {
+      resolveShowdownButton.disabled =
+        roomClosed ||
+        !hasRoster ||
+        actionInFlight ||
+        blindConfigInFlight ||
+        !isHost ||
+        !isShowdownState ||
+        showdownResolved;
+    }
+
+    if (completeHandButton instanceof HTMLButtonElement) {
+      completeHandButton.disabled =
+        roomClosed ||
+        !hasRoster ||
+        actionInFlight ||
+        blindConfigInFlight ||
+        !isHost ||
+        !isShowdownState ||
+        !showdownResolved;
+    }
+  };
+
   const formatBlindSummary = (smallBlind, bigBlind) => {
-    return "SB " + String(smallBlind) + " / BB " + String(bigBlind);
+    return "小盲 " + String(smallBlind) + " / 大盲 " + String(bigBlind);
   };
 
   const parseBlindInput = (inputElement) => {
@@ -1106,22 +1283,22 @@ ${renderApiBaseScript()}
     if (blindApplyButton instanceof HTMLButtonElement) {
       blindApplyButton.disabled = !canConfigure;
       blindApplyButton.textContent = blindConfigInFlight
-        ? "Applying..."
-        : "Apply blind values";
+        ? "应用中..."
+        : "应用盲注";
     }
 
     if (blindConfigHelp) {
       if (roomClosed) {
-        blindConfigHelp.textContent = "Room is closed.";
+        blindConfigHelp.textContent = "房间已关闭。";
       } else if (!hasRoster) {
-        blindConfigHelp.textContent = "Waiting for room sync before blind configuration.";
+        blindConfigHelp.textContent = "等待房间同步后再配置盲注。";
       } else if (roomStatus !== "waiting") {
-        blindConfigHelp.textContent = "Blind values are locked after the hand starts.";
+        blindConfigHelp.textContent = "手牌开始后盲注会被锁定。";
       } else if (blindConfigInFlight) {
-        blindConfigHelp.textContent = "Applying blind values...";
+        blindConfigHelp.textContent = "正在应用盲注...";
       } else {
         blindConfigHelp.textContent =
-          "Host-only setup: set positive integer blinds where small blind <= big blind.";
+          "仅房主可设置：盲注必须为正整数，且小盲 <= 大盲。";
       }
     }
   };
@@ -1163,10 +1340,10 @@ ${renderApiBaseScript()}
       }
 
       const seatIndex = typeof entry.seatIndex === "number" ? entry.seatIndex : -1;
-      const seatLabel = seatIndex >= 0 ? "Seat " + String(seatIndex + 1) : "Seat ?";
-      const playerName = typeof entry.displayName === "string" ? entry.displayName : "Unknown";
-      const hostSuffix = entry.isHost === true ? " (host)" : "";
-      const disconnected = entry.isConnected === false ? " [left]" : "";
+      const seatLabel = seatIndex >= 0 ? "座位 " + String(seatIndex + 1) : "座位 ?";
+      const playerName = typeof entry.displayName === "string" ? entry.displayName : "未知";
+      const hostSuffix = entry.isHost === true ? "（房主）" : "";
+      const disconnected = entry.isConnected === false ? "［已离开］" : "";
 
       const chips = typeof entry.chips === "number" ? entry.chips : 0;
       const currentBet = typeof entry.currentBet === "number" ? entry.currentBet : 0;
@@ -1175,9 +1352,9 @@ ${renderApiBaseScript()}
 
       let statusSuffix = "";
       if (entry.hasFolded === true) {
-        statusSuffix = " folded";
+        statusSuffix = "已弃牌";
       } else if (entry.isAllIn === true) {
-        statusSuffix = " all-in";
+        statusSuffix = "全下";
       }
 
       const head = document.createElement("div");
@@ -1192,16 +1369,16 @@ ${renderApiBaseScript()}
         "</strong>" +
         "<strong>" +
         String(chips) +
-        " chips</strong>";
+        " 筹码</strong>";
 
       const meta = document.createElement("div");
       meta.className = "seat-meta";
       meta.textContent =
-        "Bet: " +
+        "本轮下注：" +
         String(currentBet) +
-        " | Total: " +
+        " | 总投入：" +
         String(totalContribution) +
-        (statusSuffix ? " |" + statusSuffix : "");
+        (statusSuffix ? " | " + statusSuffix : "");
 
       item.appendChild(head);
       item.appendChild(meta);
@@ -1230,10 +1407,10 @@ ${renderApiBaseScript()}
 
     for (const entry of normalizedPlayers) {
       const seatIndex = typeof entry.seatIndex === "number" ? entry.seatIndex : -1;
-      const seatLabel = seatIndex >= 0 ? "Seat " + String(seatIndex + 1) : "Seat ?";
-      const name = typeof entry.displayName === "string" ? entry.displayName : "Unknown";
-      const hostSuffix = entry.isHost === true ? " (host)" : "";
-      const connectedSuffix = entry.isConnected === false ? " [left]" : "";
+      const seatLabel = seatIndex >= 0 ? "座位 " + String(seatIndex + 1) : "座位 ?";
+      const name = typeof entry.displayName === "string" ? entry.displayName : "未知";
+      const hostSuffix = entry.isHost === true ? "（房主）" : "";
+      const connectedSuffix = entry.isConnected === false ? "［已离开］" : "";
 
       const item = document.createElement("li");
       item.textContent = seatLabel + ": " + name + hostSuffix + connectedSuffix;
@@ -1254,7 +1431,7 @@ ${renderApiBaseScript()}
 
     if (turnValue) {
       if (!latestRoster || !Array.isArray(latestRoster.players)) {
-        turnValue.textContent = "Waiting for players";
+        turnValue.textContent = "等待玩家加入";
       } else if (typeof latestRoster.actingPlayerId === "string") {
         const actor = latestRoster.players.find(
           (entry) =>
@@ -1266,10 +1443,10 @@ ${renderApiBaseScript()}
         if (actor && typeof actor.displayName === "string") {
           turnValue.textContent = actor.displayName;
         } else {
-          turnValue.textContent = "Seat action";
+          turnValue.textContent = "等待该座位行动";
         }
       } else {
-        turnValue.textContent = "No active turn";
+        turnValue.textContent = "当前无人行动";
       }
     }
 
@@ -1297,6 +1474,12 @@ ${renderApiBaseScript()}
   const setControlsDisabled = (disabled) => {
     if (startButton instanceof HTMLButtonElement) {
       startButton.disabled = disabled;
+    }
+    if (resolveShowdownButton instanceof HTMLButtonElement) {
+      resolveShowdownButton.disabled = disabled;
+    }
+    if (completeHandButton instanceof HTMLButtonElement) {
+      completeHandButton.disabled = disabled;
     }
     if (dissolveButton instanceof HTMLButtonElement) {
       dissolveButton.disabled = disabled;
@@ -1354,8 +1537,8 @@ ${renderApiBaseScript()}
       disableActionControls(true);
       if (actionHelp) {
         actionHelp.textContent = roomClosed
-          ? "Room is closed."
-          : "Waiting for room sync before actions.";
+          ? "房间已关闭。"
+          : "等待房间同步后即可操作。";
       }
       return;
     }
@@ -1372,7 +1555,23 @@ ${renderApiBaseScript()}
     if (!self || latestRoster.roomStatus !== "in-hand") {
       disableActionControls(true);
       if (actionHelp) {
-        actionHelp.textContent = "Action bar enables once the hand starts.";
+        actionHelp.textContent = "手牌开始后行动栏才会启用。";
+      }
+      return;
+    }
+
+    if (latestRoster.street === "showdown") {
+      disableActionControls(true);
+      if (actionHelp) {
+        actionHelp.textContent = "摊牌中，等待房主结算结果。";
+      }
+      return;
+    }
+
+    if (latestRoster.street === "complete") {
+      disableActionControls(true);
+      if (actionHelp) {
+        actionHelp.textContent = "本局已完成，等待房主开始下一手。";
       }
       return;
     }
@@ -1433,17 +1632,17 @@ ${renderApiBaseScript()}
 
     if (actionHelp) {
       if (!canAct) {
-        actionHelp.textContent = "Waiting for your turn.";
+        actionHelp.textContent = "还没轮到你行动。";
       } else if (highestBet === 0) {
         actionHelp.textContent =
-          "No live bet. Use check/fold/all-in, or enter amount >= " +
+          "当前无人下注。可选择过牌/弃牌/全下，或输入 >= " +
           String(minimumBetTarget) +
-          " to bet.";
+          " 进行下注。";
       } else {
         actionHelp.textContent =
-          "To call: " +
+          "需跟注：" +
           String(toCall) +
-          ". Raise target must be >= " +
+          "。加注目标需 >= " +
           String(minimumRaiseTarget) +
           ".";
       }
@@ -1459,24 +1658,6 @@ ${renderApiBaseScript()}
 
     if (payload && typeof payload.roomStatus === "string") {
       setStatus(payload.roomStatus);
-      if (payload.roomStatus !== "waiting" && startButton instanceof HTMLButtonElement) {
-        startButton.disabled = true;
-      }
-      if (
-        payload.roomStatus !== "waiting" &&
-        leaveButton instanceof HTMLButtonElement &&
-        activeRole !== "host"
-      ) {
-        leaveButton.disabled = true;
-      }
-      if (payload.roomStatus === "waiting" && !roomClosed) {
-        if (startButton instanceof HTMLButtonElement && activeRole === "host") {
-          startButton.disabled = false;
-        }
-        if (leaveButton instanceof HTMLButtonElement && activeRole !== "host") {
-          leaveButton.disabled = false;
-        }
-      }
     }
 
     const players = payload && Array.isArray(payload.players) ? payload.players : [];
@@ -1484,6 +1665,7 @@ ${renderApiBaseScript()}
     renderTable();
     syncBlindConfigControls();
     syncActionControls();
+    syncLifecycleControls();
 
     const selfEntry = players.find(
       (entry) =>
@@ -1499,6 +1681,7 @@ ${renderApiBaseScript()}
         setRoleLabel();
         applyRoleControls();
         syncBlindConfigControls();
+        syncLifecycleControls();
         writeSessionToUrl();
       }
     }
@@ -1528,7 +1711,7 @@ ${renderApiBaseScript()}
       } catch {
         payload = {};
       }
-      throw buildSafeServerError(payload, "Unable to load private hand cards.");
+      throw buildSafeServerError(payload, "无法加载你的底牌。");
     }
 
     let payload = {};
@@ -1548,7 +1731,7 @@ ${renderApiBaseScript()}
     latestHandView = null;
     applyRosterPayload(payload);
     setStatus("dissolved");
-    setEventMessage("Room dissolved by host.");
+    setEventMessage("房间已由房主解散。");
     setControlsDisabled(true);
     if (stream) {
       stream.close();
@@ -1578,7 +1761,7 @@ ${renderApiBaseScript()}
     }
 
     if (!response.ok) {
-      const fallbackMessage = "Unable to reconnect this player session.";
+      const fallbackMessage = "无法恢复当前玩家会话。";
       throw buildSafeServerError(payload, fallbackMessage);
     }
 
@@ -1594,7 +1777,7 @@ ${renderApiBaseScript()}
     const nextRole = payload && payload.role === "host" ? "host" : "player";
 
     if (!nextRoomCode || !nextPlayerId || !nextReconnectToken) {
-      throw new Error("Reconnect response missing session fields.");
+      throw new Error("重连响应缺少会话字段。");
     }
 
     roomCode = nextRoomCode;
@@ -1607,7 +1790,7 @@ ${renderApiBaseScript()}
       roomCodeValue.textContent = roomCode;
     }
     if (playerValue) {
-      playerValue.textContent = activeDisplayName || "Unknown";
+      playerValue.textContent = activeDisplayName || "未知";
     }
     setRoleLabel();
     applyRoleControls();
@@ -1639,7 +1822,7 @@ ${renderApiBaseScript()}
         if (payload && payload.roomStatus === "in-hand") {
           refreshHandView().catch((error) => {
             const message =
-              error instanceof Error ? error.message : "Unable to refresh private cards.";
+              error instanceof Error ? error.message : "无法刷新底牌信息。";
             showError(message, {
               category: "game",
               code: readErrorCode(error)
@@ -1656,24 +1839,24 @@ ${renderApiBaseScript()}
         const eventType = payload && typeof payload.eventType === "string" ? payload.eventType : "sync";
 
         if (eventType === "join" && changedName) {
-          setEventMessage(changedName + " joined the room.");
+          setEventMessage(changedName + " 加入了房间。");
         } else if (eventType === "leave" && changedName) {
-          setEventMessage(changedName + " left the room.");
+          setEventMessage(changedName + " 离开了房间。");
         } else if (eventType === "disconnect" && changedName) {
-          setEventMessage(changedName + " disconnected (auto-fold/sit-out applied).");
+          setEventMessage(changedName + " 已断线（已自动弃牌/坐出）。");
         } else if (eventType === "reconnect" && changedName) {
-          setEventMessage(changedName + " reconnected.");
+          setEventMessage(changedName + " 已重连。");
         } else if (eventType === "start") {
-          setEventMessage("Game started by host.");
+          setEventMessage("房主已开始游戏。");
         } else if (eventType === "action" && changedName) {
-          setEventMessage(changedName + " acted.");
+          setEventMessage(changedName + " 已行动。");
         } else {
-          setEventMessage("Roster synchronized.");
+          setEventMessage("玩家列表已同步。");
         }
 
         clearError();
       } catch {
-        showError("Received invalid roster payload from server.", {
+        showError("收到的玩家列表数据无效。", {
           category: "transport",
           code: "STREAM_PAYLOAD_INVALID"
         });
@@ -1685,7 +1868,7 @@ ${renderApiBaseScript()}
         const payload = JSON.parse(event.data);
         handleRoomClosed(payload);
       } catch {
-        showError("Received invalid room-close payload from server.", {
+        showError("收到的房间关闭事件数据无效。", {
           category: "transport",
           code: "STREAM_PAYLOAD_INVALID"
         });
@@ -1696,7 +1879,7 @@ ${renderApiBaseScript()}
       if (!roomClosed) {
         const safeTransportMessage =
           SAFE_ERROR_MESSAGE_BY_CODE.STREAM_INTERRUPTED ??
-          "Realtime connection interrupted. Waiting for reconnection...";
+          "实时连接已中断，正在等待重连...";
         showError(safeTransportMessage, {
           category: "transport",
           code: "STREAM_INTERRUPTED"
@@ -1719,7 +1902,7 @@ ${renderApiBaseScript()}
     if (requireAmount) {
       const parsedAmount = parseAmountInput();
       if (parsedAmount === null) {
-        showError("Enter a valid numeric target amount first.");
+        showError("请先输入有效的目标金额。");
         syncActionControls();
         return;
       }
@@ -1729,6 +1912,7 @@ ${renderApiBaseScript()}
     actionInFlight = true;
     clearError();
     syncActionControls();
+    syncLifecycleControls();
 
     try {
       const response = await fetch(apiBaseUrl + "/api/rooms/action", {
@@ -1747,15 +1931,15 @@ ${renderApiBaseScript()}
       }
 
       if (!response.ok) {
-        const fallbackMessage = "Unable to perform action.";
+        const fallbackMessage = "无法执行该操作。";
         throw buildSafeServerError(payload, fallbackMessage);
       }
 
       applyRosterPayload(payload);
       await refreshHandView();
-      setEventMessage("Action sent: " + actionType + ".");
+      setEventMessage("已发送操作：" + actionType + "。");
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unexpected action error.";
+      const message = error instanceof Error ? error.message : "执行操作时发生未知错误。";
       showError(message, {
         category: "game",
         code: readErrorCode(error)
@@ -1763,6 +1947,7 @@ ${renderApiBaseScript()}
     } finally {
       actionInFlight = false;
       syncActionControls();
+      syncLifecycleControls();
     }
   };
 
@@ -1772,7 +1957,7 @@ ${renderApiBaseScript()}
     }
 
     if (!latestRoster || latestRoster.roomStatus !== "waiting") {
-      showError("Blind values can only be changed before the hand starts.", {
+      showError("盲注只能在手牌开始前修改。", {
         category: "game",
         code: "ROOM_NOT_WAITING"
       });
@@ -1784,7 +1969,7 @@ ${renderApiBaseScript()}
     const bigBlind = parseBlindInput(blindBigInput);
 
     if (smallBlind === null || bigBlind === null) {
-      showError("Blind values must be positive integers.", {
+      showError("盲注必须是正整数。", {
         category: "game",
         code: "BLIND_VALUE_INVALID"
       });
@@ -1793,7 +1978,7 @@ ${renderApiBaseScript()}
     }
 
     if (smallBlind > bigBlind) {
-      showError("Small blind must be less than or equal to big blind.", {
+      showError("小盲必须小于或等于大盲。", {
         category: "game",
         code: "BLIND_VALUE_INVALID"
       });
@@ -1804,6 +1989,7 @@ ${renderApiBaseScript()}
     blindConfigInFlight = true;
     clearError();
     syncBlindConfigControls();
+    syncLifecycleControls();
 
     try {
       const response = await fetch(apiBaseUrl + "/api/rooms/blinds", {
@@ -1827,15 +2013,15 @@ ${renderApiBaseScript()}
       }
 
       if (!response.ok) {
-        const fallbackMessage = "Unable to update blind values.";
+        const fallbackMessage = "无法更新盲注。";
         throw buildSafeServerError(payload, fallbackMessage);
       }
 
       applyRosterPayload(payload);
       blindInputsDirty = false;
-      setEventMessage("Blind values updated.");
+      setEventMessage("盲注已更新。");
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unexpected blind-config error.";
+      const message = error instanceof Error ? error.message : "更新盲注时发生未知错误。";
       showError(message, {
         category: "game",
         code: readErrorCode(error)
@@ -1843,11 +2029,12 @@ ${renderApiBaseScript()}
     } finally {
       blindConfigInFlight = false;
       syncBlindConfigControls();
+      syncLifecycleControls();
     }
   };
 
   if (!/^\\d{6}$/.test(roomCode)) {
-    showError("Room key is missing or invalid.", {
+    showError("房间码缺失或格式无效。", {
       category: "transport",
       code: "ROOM_CODE_INVALID"
     });
@@ -1856,7 +2043,7 @@ ${renderApiBaseScript()}
   }
 
   if (!reconnectToken) {
-    showError("Reconnect token is missing.", {
+    showError("重连令牌缺失。", {
       category: "transport",
       code: "RECONNECT_TOKEN_INVALID"
     });
@@ -1868,7 +2055,7 @@ ${renderApiBaseScript()}
     roomCodeValue.textContent = roomCode;
   }
   if (playerValue) {
-    playerValue.textContent = activeDisplayName || "Unknown";
+    playerValue.textContent = activeDisplayName || "未知";
   }
   setRoleLabel();
   applyRoleControls();
@@ -1876,6 +2063,7 @@ ${renderApiBaseScript()}
   renderTable();
   syncBlindConfigControls();
   syncActionControls();
+  syncLifecycleControls();
 
   if (actionAmountInput instanceof HTMLInputElement) {
     actionAmountInput.addEventListener("input", () => {
@@ -1941,7 +2129,7 @@ ${renderApiBaseScript()}
       }
       clearError();
       leaveButton.disabled = true;
-      leaveButton.textContent = "Leaving...";
+      leaveButton.textContent = "正在离开...";
 
       try {
         const response = await fetch(apiBaseUrl + "/api/rooms/leave", {
@@ -1960,13 +2148,13 @@ ${renderApiBaseScript()}
         }
 
         if (!response.ok) {
-          const fallbackMessage = "Unable to leave room.";
+          const fallbackMessage = "无法离开房间。";
           throw buildSafeServerError(payload, fallbackMessage);
         }
 
         applyRosterPayload(payload);
         latestHandView = null;
-        setEventMessage("You left the room.");
+        setEventMessage("你已离开房间。");
         roomClosed = true;
 
         if (stream) {
@@ -1975,15 +2163,15 @@ ${renderApiBaseScript()}
         }
 
         setControlsDisabled(true);
-        leaveButton.textContent = "Left room";
+        leaveButton.textContent = "已离开";
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unexpected leave-room error.";
+        const message = error instanceof Error ? error.message : "离开房间时发生未知错误。";
         showError(message, {
           category: "game",
           code: readErrorCode(error)
         });
-        leaveButton.disabled = false;
-        leaveButton.textContent = "Leave room";
+        leaveButton.textContent = "离开房间";
+        syncLifecycleControls();
       }
     });
   }
@@ -1994,9 +2182,11 @@ ${renderApiBaseScript()}
         return;
       }
 
+      const startingNextHand =
+        !!(latestRoster && latestRoster.roomStatus === "in-hand" && latestRoster.street === "complete");
       clearError();
       startButton.disabled = true;
-      startButton.textContent = "Starting...";
+      startButton.textContent = startingNextHand ? "正在开始下一手..." : "正在开始...";
 
       try {
         const response = await fetch(apiBaseUrl + "/api/rooms/start", {
@@ -2015,24 +2205,137 @@ ${renderApiBaseScript()}
         }
 
         if (!response.ok) {
-          const fallbackMessage = "Unable to start game.";
+          const fallbackMessage = "无法开始游戏。";
           throw buildSafeServerError(payload, fallbackMessage);
         }
 
         applyRosterPayload(payload);
         await refreshHandView();
-        setEventMessage("Game started by host.");
+        setEventMessage(startingNextHand ? "房主已开始下一手。" : "房主已开始游戏。");
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unexpected start-game error.";
+        const message = error instanceof Error ? error.message : "开始游戏时发生未知错误。";
         showError(message, {
           category: "game",
           code: readErrorCode(error)
         });
       } finally {
-        startButton.textContent = "Start game";
-        if (!roomClosed && statusValue && statusValue.textContent === "waiting") {
-          startButton.disabled = false;
+        syncLifecycleControls();
+      }
+    });
+  }
+
+  if (resolveShowdownButton instanceof HTMLButtonElement) {
+    resolveShowdownButton.addEventListener("click", async () => {
+      if (roomClosed) {
+        return;
+      }
+
+      if (
+        !latestRoster ||
+        latestRoster.roomStatus !== "in-hand" ||
+        latestRoster.street !== "showdown"
+      ) {
+        syncLifecycleControls();
+        return;
+      }
+
+      clearError();
+      resolveShowdownButton.disabled = true;
+      resolveShowdownButton.textContent = "结算中...";
+
+      try {
+        const response = await fetch(apiBaseUrl + "/api/rooms/resolve-showdown", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ roomCode, actorPlayerId: activePlayerId })
+        });
+
+        let payload = {};
+        try {
+          payload = await response.json();
+        } catch {
+          payload = {};
         }
+
+        if (!response.ok) {
+          const fallbackMessage = "无法结算摊牌。";
+          throw buildSafeServerError(payload, fallbackMessage);
+        }
+
+        applyRosterPayload(payload);
+        await refreshHandView();
+        setEventMessage("摊牌结果已结算。");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "结算摊牌时发生未知错误。";
+        showError(message, {
+          category: "game",
+          code: readErrorCode(error)
+        });
+      } finally {
+        resolveShowdownButton.textContent = "结算摊牌";
+        syncLifecycleControls();
+      }
+    });
+  }
+
+  if (completeHandButton instanceof HTMLButtonElement) {
+    completeHandButton.addEventListener("click", async () => {
+      if (roomClosed) {
+        return;
+      }
+
+      if (
+        !latestRoster ||
+        latestRoster.roomStatus !== "in-hand" ||
+        latestRoster.street !== "showdown"
+      ) {
+        syncLifecycleControls();
+        return;
+      }
+
+      clearError();
+      completeHandButton.disabled = true;
+      completeHandButton.textContent = "处理中...";
+
+      try {
+        const response = await fetch(apiBaseUrl + "/api/rooms/advance-phase", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            roomCode,
+            actorPlayerId: activePlayerId,
+            expectedCurrentStreet: "showdown"
+          })
+        });
+
+        let payload = {};
+        try {
+          payload = await response.json();
+        } catch {
+          payload = {};
+        }
+
+        if (!response.ok) {
+          const fallbackMessage = "无法完成本局。";
+          throw buildSafeServerError(payload, fallbackMessage);
+        }
+
+        applyRosterPayload(payload);
+        await refreshHandView();
+        setEventMessage("本局已完成，可开始下一手。");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "完成本局时发生未知错误。";
+        showError(message, {
+          category: "game",
+          code: readErrorCode(error)
+        });
+      } finally {
+        completeHandButton.textContent = "完成本局";
+        syncLifecycleControls();
       }
     });
   }
@@ -2045,7 +2348,7 @@ ${renderApiBaseScript()}
 
       clearError();
       setControlsDisabled(true);
-      dissolveButton.textContent = "Dissolving...";
+      dissolveButton.textContent = "正在解散...";
 
       try {
         const response = await fetch(apiBaseUrl + "/api/rooms/dissolve", {
@@ -2064,7 +2367,7 @@ ${renderApiBaseScript()}
         }
 
         if (!response.ok) {
-          const fallbackMessage = "Unable to dissolve room.";
+          const fallbackMessage = "无法解散房间。";
           throw buildSafeServerError(payload, fallbackMessage);
         }
 
@@ -2073,14 +2376,17 @@ ${renderApiBaseScript()}
           window.location.assign("/");
         }, 200);
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unexpected dissolve-room error.";
+        const message = error instanceof Error ? error.message : "解散房间时发生未知错误。";
         showError(message, {
           category: "game",
           code: readErrorCode(error)
         });
         if (!roomClosed) {
           setControlsDisabled(false);
-          dissolveButton.textContent = "Dissolve room";
+          dissolveButton.textContent = "解散房间";
+          syncBlindConfigControls();
+          syncActionControls();
+          syncLifecycleControls();
         }
       }
     });
@@ -2088,7 +2394,7 @@ ${renderApiBaseScript()}
 
   const initialize = async () => {
     clearError();
-    setEventMessage("Reconnecting session...");
+    setEventMessage("正在恢复会话...");
     setControlsDisabled(true);
 
     try {
@@ -2101,22 +2407,25 @@ ${renderApiBaseScript()}
       }
 
       if (reconnectPayload && reconnectPayload.changedConnectionState === true) {
-        setEventMessage("Reconnected to existing player seat.");
+        setEventMessage("已重连到原有座位。");
       } else {
-        setEventMessage("Session synchronized.");
+        setEventMessage("会话已同步。");
       }
 
       if (!roomClosed) {
         setControlsDisabled(false);
+        syncBlindConfigControls();
+        syncActionControls();
+        syncLifecycleControls();
       }
       openStream();
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unexpected reconnect error.";
+      const message = error instanceof Error ? error.message : "重连时发生未知错误。";
       showError(message, {
         category: "transport",
         code: readErrorCode(error)
       });
-      setEventMessage("Reconnect failed.");
+      setEventMessage("重连失败。");
       setControlsDisabled(true);
     }
   };
@@ -2126,91 +2435,93 @@ ${renderApiBaseScript()}
 </script>`;
 
   return htmlLayout({
-    title: "Room Waiting Area",
+    title: "房间等待区",
     route: "room",
-    subtitle: "Live synchronized room with in-hand table cards and one-handed action controls.",
+    subtitle: "实时同步房间，支持手牌桌面信息与单手操作行动栏。",
     body: `
       <section class="result-card" data-testid="room-live-card">
-        <h2>Room status</h2>
-        <div class="result-row"><span>Room key</span> <code data-testid="room-code-value">------</code></div>
-        <div class="result-row"><span>You are</span> <strong data-testid="room-player-value">-</strong></div>
-        <div class="result-row"><span>Role</span> <strong data-testid="room-role-value">-</strong></div>
-        <div class="result-row"><span>Room state</span> <strong data-testid="room-status-value">waiting</strong></div>
-        <div class="result-row"><span>Players connected</span> <strong data-testid="room-player-count">-</strong></div>
-        <div class="result-row"><span>Last event</span> <strong data-testid="room-last-event">Waiting for sync...</strong></div>
+        <h2>房间状态</h2>
+        <div class="result-row"><span>房间码</span> <code data-testid="room-code-value">------</code></div>
+        <div class="result-row"><span>当前玩家</span> <strong data-testid="room-player-value">-</strong></div>
+        <div class="result-row"><span>身份</span> <strong data-testid="room-role-value">-</strong></div>
+        <div class="result-row"><span>房间状态</span> <strong data-testid="room-status-value">等待中</strong></div>
+        <div class="result-row"><span>在线人数</span> <strong data-testid="room-player-count">-</strong></div>
+        <div class="result-row"><span>最近事件</span> <strong data-testid="room-last-event">等待同步...</strong></div>
         <ul class="roster-list" data-testid="room-live-roster"></ul>
       </section>
 
       <section class="result-card" data-testid="host-diagnostics-card">
-        <h2>Host diagnostics</h2>
-        <p class="tip" data-testid="host-diagnostics-empty">No runtime errors captured for this host session.</p>
+        <h2>房主诊断</h2>
+        <p class="tip" data-testid="host-diagnostics-empty">当前房主会话暂无运行时错误。</p>
         <ul class="roster-list" data-testid="host-diagnostics-list"></ul>
       </section>
 
       <section class="result-card" data-testid="blind-config-card">
-        <h2>Blind setup</h2>
-        <div class="result-row"><span>Current blinds</span> <strong data-testid="blind-current-value">SB 10 / BB 20</strong></div>
+        <h2>盲注设置</h2>
+        <div class="result-row"><span>当前盲注</span> <strong data-testid="blind-current-value">小盲 10 / 大盲 20</strong></div>
         <div class="action-row">
           <input
             type="number"
             min="1"
             inputmode="numeric"
-            placeholder="Small blind"
+            placeholder="小盲"
             data-testid="blind-small-input"
           />
           <input
             type="number"
             min="1"
             inputmode="numeric"
-            placeholder="Big blind"
+            placeholder="大盲"
             data-testid="blind-big-input"
           />
         </div>
-        <button class="ghost" type="button" data-testid="blind-apply-submit">Apply blind values</button>
-        <p class="tip" data-testid="blind-config-help">Host-only setup: set positive integer blinds where small blind &lt;= big blind.</p>
+        <button class="ghost" type="button" data-testid="blind-apply-submit">应用盲注</button>
+        <p class="tip" data-testid="blind-config-help">仅房主可设置：盲注必须为正整数，且小盲 &lt;= 大盲。</p>
       </section>
 
       <section class="table-card" data-testid="inhand-table-card">
         <h2>
-          Table
-          <span class="street-pill" data-testid="table-street-value">LOBBY</span>
+          牌桌
+          <span class="street-pill" data-testid="table-street-value">大厅</span>
         </h2>
-        <div class="table-row"><span>Pot</span> <strong data-testid="table-pot-value">0</strong></div>
-        <div class="table-row"><span>Acting player</span> <strong data-testid="table-turn-value">Waiting for players</strong></div>
-        <div class="table-row"><span>Community cards</span></div>
+        <div class="table-row"><span>底池</span> <strong data-testid="table-pot-value">0</strong></div>
+        <div class="table-row"><span>当前行动玩家</span> <strong data-testid="table-turn-value">等待玩家加入</strong></div>
+        <div class="table-row"><span>公共牌</span></div>
         <div class="card-strip" data-testid="table-community-cards"></div>
-        <div class="table-row"><span>Your hole cards</span></div>
+        <div class="table-row"><span>你的底牌</span></div>
         <div class="card-strip" data-testid="table-hole-cards"></div>
         <div class="seat-grid" data-testid="table-seat-grid"></div>
       </section>
 
       <section class="action-card" data-testid="action-bar-card">
-        <h2>Action bar</h2>
-        <p class="action-help" data-testid="action-bar-help">Action bar enables once the hand starts.</p>
+        <h2>行动栏</h2>
+        <p class="action-help" data-testid="action-bar-help">手牌开始后行动栏才会启用。</p>
         <div class="action-row">
           <input
             type="number"
             min="1"
             inputmode="numeric"
-            placeholder="Bet/Raise target amount"
+            placeholder="下注/加注目标金额"
             data-testid="action-amount-input"
           />
         </div>
         <div class="action-grid">
-          <button class="action-btn" type="button" data-testid="action-fold">Fold</button>
-          <button class="action-btn" type="button" data-testid="action-check">Check</button>
-          <button class="action-btn action-btn--primary" type="button" data-testid="action-call">Call</button>
-          <button class="action-btn" type="button" data-testid="action-bet">Bet</button>
-          <button class="action-btn" type="button" data-testid="action-raise">Raise</button>
-          <button class="action-btn action-btn--primary" type="button" data-testid="action-all-in">All-in</button>
+          <button class="action-btn" type="button" data-testid="action-fold">弃牌</button>
+          <button class="action-btn" type="button" data-testid="action-check">过牌</button>
+          <button class="action-btn action-btn--primary" type="button" data-testid="action-call">跟注</button>
+          <button class="action-btn" type="button" data-testid="action-bet">下注</button>
+          <button class="action-btn" type="button" data-testid="action-raise">加注</button>
+          <button class="action-btn action-btn--primary" type="button" data-testid="action-all-in">全下</button>
         </div>
       </section>
 
-      <button class="ghost" type="button" data-testid="start-game-submit">Start game</button>
-      <button class="ghost" type="button" data-testid="dissolve-room-submit">Dissolve room</button>
-      <button class="ghost" type="button" data-testid="leave-room-submit">Leave room</button>
+      <button class="ghost" type="button" data-testid="start-game-submit">开始游戏</button>
+      <button class="ghost" type="button" data-testid="resolve-showdown-submit">结算摊牌</button>
+      <button class="ghost" type="button" data-testid="complete-hand-submit">完成本局</button>
+      <button class="ghost" type="button" data-testid="dissolve-room-submit">解散房间</button>
+      <button class="ghost" type="button" data-testid="leave-room-submit">离开房间</button>
       <p class="inline-error" data-testid="room-live-error" hidden></p>
-      <a class="alt-link" href="/" data-testid="back-lobby-link">← Back to lobby</a>
+      <a class="alt-link" href="/" data-testid="back-lobby-link">← 返回大厅</a>
     `,
     script
   });
@@ -2218,11 +2529,11 @@ ${renderApiBaseScript()}
 
 function notFoundPage(): string {
   return htmlLayout({
-    title: "Page Not Found",
+    title: "页面不存在",
     route: "lobby",
-    subtitle: "This route is not part of the lobby shell.",
+    subtitle: "该路由不在大厅应用范围内。",
     body: `
-      <a class="button-link" href="/" data-testid="go-lobby">Go to lobby</a>
+      <a class="button-link" href="/" data-testid="go-lobby">回到大厅</a>
     `
   });
 }
@@ -2230,7 +2541,7 @@ function notFoundPage(): string {
 const server = createServer((req, res) => {
   if (!req.url) {
     res.statusCode = 400;
-    res.end("bad request");
+    res.end("请求错误");
     return;
   }
 
@@ -2251,7 +2562,7 @@ const server = createServer((req, res) => {
 
   if (req.method && req.method !== "GET") {
     res.statusCode = 405;
-    res.end("method not allowed");
+    res.end("请求方法不允许");
     return;
   }
 
