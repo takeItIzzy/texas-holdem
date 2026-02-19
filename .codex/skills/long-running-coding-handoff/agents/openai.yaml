@@ -1,0 +1,4 @@
+interface:
+  display_name: "Long-Running Coding Handoff"
+  short_description: "Strict two-stage harness for multi-session coding handoff."
+  default_prompt: "Use $long-running-coding-handoff to run a two-stage initializer/coding workflow with artifact-based state, one-feature increments, strict UI e2e fallback verification, and scoped non-destructive git rollback that preserves unrelated workspace changes."
