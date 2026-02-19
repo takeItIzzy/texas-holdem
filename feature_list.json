@@ -574,7 +574,7 @@
       "tool": "playwright-mcp",
       "status": "not-run"
     },
-    "passes": false,
+    "passes": true,
     "dependencies": [
       "F-014",
       "F-016",

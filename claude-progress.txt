@@ -1082,3 +1082,67 @@ Next candidate features:
 
 Open risks/blockers:
 - UI e2e relied on chrome-devtools fallback because playwright-mcp and puppeteer-mcp are unavailable in this runtime.
+
+# Session 2026-02-20 03:24 CST
+Goal:
+- Implement F-024 automated end-to-end MVP run for 3 players through full hand lifecycle and next-hand readiness.
+
+Current baseline check:
+- init.sh: pass (after sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 641bce91b76674421e177135dd20c83378020174
+- SESSION_SCOPE_PATHS:
+  - package.json
+  - scripts/e2e_f024_mvp.mjs
+  - scripts/verify_f024.sh
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added dedicated F-024 API e2e runner `scripts/e2e_f024_mvp.mjs`:
+  - starts backend workspace server on isolated local port,
+  - executes host-create + 2 joins,
+  - starts game and drives legal turn actions (check/call fallback) until showdown,
+  - resolves showdown, advances to complete, and verifies `start_next_hand` readiness,
+  - starts next hand and verifies hand number increment and 3-player continuity.
+- Added reusable verification entrypoint `scripts/verify_f024.sh`.
+- Added root script alias `npm run verify:f024` in `package.json`.
+- Flipped only `F-024.passes` from false to true.
+
+Verification evidence:
+- commands: npm run verify:f024
+- key outputs: first sandboxed run failed (EPERM bind on backend dev port); rerun with escalation passed (`F-024 verification passed`)
+- commands: npm run test
+- key outputs: shared/backend/frontend tests all passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: UI e2e tool fallback order attempted
+- key outputs: playwright-mcp unavailable in current runtime toolset; puppeteer-mcp unavailable in current runtime toolset; fallback to chrome-devtools-mcp executed
+- commands: chrome-devtools automation against frontend `127.0.0.1:5173` + backend `127.0.0.1:4174`
+- key outputs:
+  - host created room and received six-digit key (`627965`) with host role/session params
+  - player A joined and reached room waiting area
+  - player B joined and reached room waiting area (`Players connected: 3`)
+  - host page synchronized roster to 3 seats and emitted join event (`P24-B joined the room.`)
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-024
+- key outputs: OK: only F-024.passes changed from false to true
+
+Files changed:
+- package.json
+- scripts/e2e_f024_mvp.mjs
+- scripts/verify_f024.sh
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-017
+
+Open risks/blockers:
+- Runtime still requires escalated execution for local port bind in this sandboxed environment.
