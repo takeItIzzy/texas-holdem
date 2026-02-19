@@ -1,0 +1,21 @@
+{
+  "name": "@texas-holdem/frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.16",
+    "@types/react-dom": "^18.3.5",
+    "typescript": "^5.7.3",
+    "vite": "^5.4.12"
+  },
+  "scripts": {
+    "dev": "node --experimental-strip-types ./src/dev-preview.ts",
+    "build": "node ../scripts/verify_module_loads.mjs src/index.ts src/contracts-consumer.ts && node ../scripts/ensure_files_exist.mjs src/dev-preview.ts index.html src/main.tsx src/App.tsx vite.config.ts",
+    "test": "node --experimental-strip-types --test ./test/shared-contract-consumer.test.ts"
+  }
+}

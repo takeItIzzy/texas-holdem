@@ -1,0 +1,14 @@
+{
+  "name": "@texas-holdem/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "socket.io": "^4.8.1"
+  },
+  "scripts": {
+    "dev": "node --experimental-strip-types ./src/dev-server.ts",
+    "build": "node ../scripts/verify_module_loads.mjs src/index.ts src/contracts-consumer.ts && node ../scripts/ensure_files_exist.mjs src/dev-server.ts",
+    "test": "node --experimental-strip-types --test ./test/shared-contract-consumer.test.ts"
+  }
+}

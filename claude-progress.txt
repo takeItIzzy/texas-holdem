@@ -39,3 +39,82 @@ Next candidate features:
 
 Open risks/blockers:
 - Phase boundary enforced: coding implementation must begin in a fresh coding-agent session.
+
+# Session 2026-02-19 23:06 CST
+Goal:
+- Implement F-001 monorepo foundation with frontend/backend/shared workspaces and shared game contracts.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: dba6764d2854bf1e3379603c08a9e8e6f8eefb16
+- SESSION_SCOPE_PATHS:
+  - package.json
+  - tsconfig.base.json
+  - frontend/
+  - backend/
+  - shared/
+  - scripts/dev_workspaces.mjs
+  - scripts/ensure_files_exist.mjs
+  - scripts/verify_module_loads.mjs
+  - scripts/verify_f001.sh
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added npm workspaces at root for frontend, backend, and shared packages.
+- Created shared contract package with canonical client/server event names and room-state snapshot types.
+- Added frontend and backend consumer modules that import shared contracts directly.
+- Added root orchestration scripts for dev, test, and build flows.
+- Added deterministic feature verification script scripts/verify_f001.sh and ran it successfully.
+- Flipped only F-001.passes from false to true.
+
+Verification evidence:
+- commands: npm run verify:f001
+- key outputs: all workspace tests passed (shared/backend/frontend), all workspace build checks passed, "F-001 verification passed"
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-001
+- key outputs: OK: only F-001.passes changed from false to true
+
+Files changed:
+- package.json
+- tsconfig.base.json
+- scripts/dev_workspaces.mjs
+- scripts/ensure_files_exist.mjs
+- scripts/verify_module_loads.mjs
+- scripts/verify_f001.sh
+- shared/package.json
+- shared/tsconfig.json
+- shared/src/contracts.ts
+- shared/src/index.ts
+- shared/test/contracts.test.ts
+- backend/package.json
+- backend/tsconfig.json
+- backend/src/contracts-consumer.ts
+- backend/src/dev-server.ts
+- backend/src/index.ts
+- backend/test/shared-contract-consumer.test.ts
+- frontend/package.json
+- frontend/tsconfig.json
+- frontend/vite.config.ts
+- frontend/index.html
+- frontend/src/contracts-consumer.ts
+- frontend/src/App.tsx
+- frontend/src/main.tsx
+- frontend/src/dev-preview.ts
+- frontend/src/index.ts
+- frontend/test/shared-contract-consumer.test.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-002
+
+Open risks/blockers:
+- npm registry access appears restricted in this environment, so React/Vite/Socket.IO dependencies are declared but not installed in this session.
