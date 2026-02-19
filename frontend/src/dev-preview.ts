@@ -854,7 +854,13 @@ function roomPage(): string {
 
   clearError();
 
-  stream = new EventSource(apiBaseUrl + "/api/rooms/stream?roomCode=" + encodeURIComponent(roomCode));
+  stream = new EventSource(
+    apiBaseUrl +
+      "/api/rooms/stream?roomCode=" +
+      encodeURIComponent(roomCode) +
+      "&actorPlayerId=" +
+      encodeURIComponent(playerId)
+  );
 
   stream.addEventListener("roster", (event) => {
     try {
@@ -870,6 +876,8 @@ function roomPage(): string {
         setEventMessage(changedName + " joined the room.");
       } else if (eventType === "leave" && changedName) {
         setEventMessage(changedName + " left the room.");
+      } else if (eventType === "disconnect" && changedName) {
+        setEventMessage(changedName + " disconnected (auto-fold/sit-out applied).");
       } else if (eventType === "start") {
         setEventMessage("Game started by host.");
       } else {

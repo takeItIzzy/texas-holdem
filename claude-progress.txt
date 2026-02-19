@@ -937,3 +937,73 @@ Next candidate features:
 
 Open risks/blockers:
 - API roster payload does not currently expose per-player chips, so chip settlement visibility is validated through backend automated tests rather than direct API response fields.
+
+# Session 2026-02-20 02:41 CST
+Goal:
+- Implement F-015 disconnect handling during active hands with safe auto-fold/sit-out behavior and continued hand progression.
+
+Current baseline check:
+- init.sh: pass (after sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 53b7cc595f60a478ab3b3ea446ca53bfd6d47e25
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - frontend/src/dev-preview.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added server-side disconnect domain model in room store:
+  - new `RoomDisconnectError` and `disconnectPlayer(playerId, roomCode)` API,
+  - strict room-code/player validation,
+  - in active hand: marks disconnected player `isConnected=false`, applies auto-fold when player is actionable, removes from pending actors, and recomputes pot eligibility.
+- Added continuation logic after disconnect:
+  - if disconnected player was current actor, turn advances to next pending actor,
+  - if disconnect settles action requirements, street auto-advances using existing progression logic,
+  - host is reassigned to next connected player when disconnected host drops (prevents host-only deadlock).
+- Added transport-level disconnect detection:
+  - `/api/rooms/stream` now accepts `actorPlayerId`,
+  - on SSE `close`, backend invokes `disconnectPlayer` and publishes `disconnect` roster event when state changed.
+- Added explicit API fallback for deterministic testing and operational control:
+  - `POST /api/rooms/disconnect` with `playerId` + `roomCode`.
+- Updated room waiting UI stream URL to include `actorPlayerId` and display disconnect event text.
+- Added backend integration tests covering:
+  - acting-player disconnect auto-fold + host reassignment + action flow continuation,
+  - disconnect short-circuit to showdown + new-host resolve/complete path,
+  - disconnect validation errors.
+- Flipped only `F-015.passes` from false to true.
+
+Verification evidence:
+- commands: npm run test --workspace backend
+- key outputs: backend suite passed 28/28 including new disconnect-flow tests
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: local API e2e with real SSE stream close detection (host stream opened with `actorPlayerId`, then aborted)
+- key outputs: host marked disconnected (`hostDisconnectedViaStreamClose=true`), host action rejected with `404/ACTOR_NOT_FOUND`, remaining players progressed hand to `flop`, host reassigned to connected player
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-015
+- key outputs: OK: only F-015.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- frontend/src/dev-preview.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-016
+
+Open risks/blockers:
+- Reconnect identity/session recovery is intentionally deferred to F-016; current F-015 scope safely handles disconnect progression but does not yet rebind returning clients to prior seats.

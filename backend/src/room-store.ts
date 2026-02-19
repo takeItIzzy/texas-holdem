@@ -135,6 +135,11 @@ export type RoomActionErrorCode =
   | "INVALID_RAISE_AMOUNT"
   | "INSUFFICIENT_CHIPS";
 
+export type RoomDisconnectErrorCode =
+  | "ROOM_CODE_INVALID"
+  | "ROOM_NOT_FOUND"
+  | "PLAYER_NOT_FOUND";
+
 export class RoomCreationError extends Error {
   readonly code: RoomCreationErrorCode;
 
@@ -193,6 +198,15 @@ export class RoomActionError extends Error {
   readonly code: RoomActionErrorCode;
 
   constructor(code: RoomActionErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export class RoomDisconnectError extends Error {
+  readonly code: RoomDisconnectErrorCode;
+
+  constructor(code: RoomDisconnectErrorCode, message: string) {
     super(message);
     this.code = code;
   }
@@ -366,6 +380,14 @@ export interface PerformActionResult extends RoomRosterSnapshot {
   totalContribution: number;
 }
 
+export interface DisconnectPlayerResult extends RoomRosterSnapshot {
+  disconnectedPlayerId: string;
+  disconnectedDisplayName: string;
+  disconnectedAtStreet: Street;
+  autoFoldApplied: boolean;
+  changedConnectionState: boolean;
+}
+
 interface RoomStoreOptions {
   nextRoomCode?: () => string;
   nowMs?: () => number;
@@ -377,6 +399,7 @@ export interface RoomStore {
   createRoom(hostDisplayName: string): CreateRoomResult;
   joinRoom(playerDisplayName: string, roomCode: string): JoinRoomResult;
   leaveRoom(playerId: string, roomCode: string): LeaveRoomResult;
+  disconnectPlayer(playerId: string, roomCode: string): DisconnectPlayerResult;
   setBlindConfig(
     actorPlayerId: string,
     roomCode: string,
@@ -477,6 +500,14 @@ function normalizeRoomCodeForLeave(rawRoomCode: string): string {
   const roomCode = rawRoomCode.trim();
   if (!/^\d{6}$/.test(roomCode)) {
     throw new RoomLeaveError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
+  }
+  return roomCode;
+}
+
+function normalizeRoomCodeForDisconnect(rawRoomCode: string): string {
+  const roomCode = rawRoomCode.trim();
+  if (!/^\d{6}$/.test(roomCode)) {
+    throw new RoomDisconnectError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
   }
   return roomCode;
 }
@@ -851,6 +882,58 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       ...roster,
       leftPlayerId: player.playerId,
       leftDisplayName: player.displayName
+    };
+  }
+
+  function disconnectPlayer(playerId: string, roomCode: string): DisconnectPlayerResult {
+    const normalizedRoomCode = normalizeRoomCodeForDisconnect(roomCode);
+    const room = roomsByCode.get(normalizedRoomCode);
+
+    if (!room) {
+      throw new RoomDisconnectError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    const player = room.state.players.find((entry) => entry.playerId === playerId);
+    if (!player) {
+      throw new RoomDisconnectError("PLAYER_NOT_FOUND", "Player is not registered in this room.");
+    }
+
+    const disconnectedAtStreet = room.state.street;
+    let autoFoldApplied = false;
+    let changedConnectionState = false;
+
+    if (room.status === "in-hand" && room.handRuntime) {
+      if (player.isConnected) {
+        player.isConnected = false;
+        changedConnectionState = true;
+      }
+
+      const runtime = requireHandRuntime(room);
+      if (!player.hasFolded && !player.isAllIn && player.chips > 0) {
+        player.hasFolded = true;
+        autoFoldApplied = true;
+      }
+
+      runtime.pendingActionPlayerIds.delete(player.playerId);
+      const wasActing = room.state.actingPlayerId === player.playerId;
+      const streetBefore = room.state.street;
+      maybeAdvanceStreetAfterAction(room, runtime);
+      if (wasActing && room.state.street === streetBefore) {
+        room.state.actingPlayerId = selectNextPendingActionPlayer(room, runtime, player.seatIndex);
+      }
+
+      recomputePotBreakdown(room, runtime);
+      ensureConnectedHost(room);
+    }
+
+    const roster = buildRosterSnapshot(room);
+    return {
+      ...roster,
+      disconnectedPlayerId: player.playerId,
+      disconnectedDisplayName: player.displayName,
+      disconnectedAtStreet,
+      autoFoldApplied,
+      changedConnectionState
     };
   }
 
@@ -1267,6 +1350,28 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     };
   }
 
+  function ensureConnectedHost(room: RoomRecord): void {
+    const hostStillConnected = room.state.players.some(
+      (player) => player.playerId === room.hostPlayerId && player.isConnected
+    );
+    if (hostStillConnected) {
+      return;
+    }
+
+    const nextHost = room.state.players
+      .filter((player) => player.isConnected)
+      .slice()
+      .sort((left, right) => left.seatIndex - right.seatIndex)[0];
+
+    if (!nextHost) {
+      return;
+    }
+
+    room.hostPlayerId = nextHost.playerId;
+    room.hostDisplayName = nextHost.displayName;
+    room.state.hostPlayerId = nextHost.playerId;
+  }
+
   function settleShowdownForHandCompletion(room: RoomRecord, runtime: HandRuntime): void {
     const showdownSummary = runtime.showdownSummary;
     if (!showdownSummary) {
@@ -1296,25 +1401,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       player.isAllIn = false;
     }
 
-    const hostStillConnected = room.state.players.some(
-      (player) => player.playerId === room.hostPlayerId && player.isConnected
-    );
-    if (hostStillConnected) {
-      return;
-    }
-
-    const nextHost = room.state.players
-      .filter((player) => player.isConnected)
-      .slice()
-      .sort((left, right) => left.seatIndex - right.seatIndex)[0];
-
-    if (!nextHost) {
-      return;
-    }
-
-    room.hostPlayerId = nextHost.playerId;
-    room.hostDisplayName = nextHost.displayName;
-    room.state.hostPlayerId = nextHost.playerId;
+    ensureConnectedHost(room);
   }
 
   function revealCardsForStreet(room: RoomRecord, street: HandStreet): void {
@@ -2013,6 +2100,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     createRoom,
     joinRoom,
     leaveRoom,
+    disconnectPlayer,
     setBlindConfig,
     startGame,
     performAction,

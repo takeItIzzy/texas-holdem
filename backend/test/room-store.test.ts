@@ -5,6 +5,7 @@ import {
   RoomActionError,
   RoomBlindConfigError,
   RoomCreationError,
+  RoomDisconnectError,
   RoomHandStateError,
   RoomHostControlError,
   RoomJoinError,
@@ -512,6 +513,91 @@ test("leave rejects host and unknown player", () => {
   assert.throws(() => roomStore.leaveRoom(created.hostPlayerId, created.roomCode), (error: unknown) => {
     assert.ok(error instanceof RoomLeaveError);
     assert.equal(error.code, "HOST_LEAVE_NOT_ALLOWED");
+    return true;
+  });
+});
+
+test("disconnect during active hand auto-folds actor, reassigns host, and keeps action flow progressing", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700019",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
+
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(started.actingPlayerId, created.hostPlayerId);
+  assert.equal(started.pendingActionPlayerIds.length, 3);
+
+  const disconnected = roomStore.disconnectPlayer(created.hostPlayerId, created.roomCode);
+  assert.equal(disconnected.autoFoldApplied, true);
+  assert.equal(disconnected.changedConnectionState, true);
+  assert.equal(disconnected.actingPlayerId, p1.joinedPlayerId);
+  assert.equal(disconnected.street, "preflop");
+  assert.deepEqual(disconnected.pendingActionPlayerIds, [p1.joinedPlayerId, p2.joinedPlayerId]);
+  const disconnectedHost = disconnected.players.find((player) => player.playerId === created.hostPlayerId);
+  const reassignedHost = disconnected.players.find((player) => player.playerId === p1.joinedPlayerId);
+  assert.equal(disconnectedHost?.isConnected, false);
+  assert.equal(reassignedHost?.isHost, true);
+
+  const p1Call = roomStore.performAction(p1.joinedPlayerId, created.roomCode, { type: "call" });
+  assert.equal(p1Call.street, "preflop");
+  assert.equal(p1Call.actingPlayerId, p2.joinedPlayerId);
+  const p2Check = roomStore.performAction(p2.joinedPlayerId, created.roomCode, { type: "check" });
+  assert.equal(p2Check.street, "flop");
+  assert.equal(p2Check.communityCards.length, 3);
+});
+
+test("disconnect can short-circuit to showdown and new host can resolve completion", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700020",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1"
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(started.actingPlayerId, created.hostPlayerId);
+
+  const disconnected = roomStore.disconnectPlayer(created.hostPlayerId, created.roomCode);
+  assert.equal(disconnected.street, "showdown");
+  assert.equal(disconnected.actingPlayerId, null);
+  assert.equal(disconnected.autoFoldApplied, true);
+  const newHost = disconnected.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.equal(newHost?.isHost, true);
+
+  const resolved = roomStore.resolveShowdown(joined.joinedPlayerId, created.roomCode);
+  assert.ok(resolved.showdownSummary);
+  const complete = roomStore.advanceHandPhase(joined.joinedPlayerId, created.roomCode, "showdown");
+  assert.equal(complete.street, "complete");
+});
+
+test("disconnect validates room code and known player", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700021",
+    nextHostPlayerId: () => "host-1"
+  });
+
+  const created = roomStore.createRoom("Host");
+  roomStore.joinRoom("P1", created.roomCode);
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+
+  assert.throws(() => roomStore.disconnectPlayer(created.hostPlayerId, "12a"), (error: unknown) => {
+    assert.ok(error instanceof RoomDisconnectError);
+    assert.equal(error.code, "ROOM_CODE_INVALID");
+    return true;
+  });
+
+  assert.throws(() => roomStore.disconnectPlayer("missing-player", created.roomCode), (error: unknown) => {
+    assert.ok(error instanceof RoomDisconnectError);
+    assert.equal(error.code, "PLAYER_NOT_FOUND");
     return true;
   });
 });

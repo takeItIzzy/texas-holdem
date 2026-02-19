@@ -6,6 +6,7 @@ import {
   RoomActionError,
   RoomBlindConfigError,
   RoomCreationError,
+  RoomDisconnectError,
   RoomHandStateError,
   RoomHostControlError,
   RoomJoinError,
@@ -47,7 +48,7 @@ function sendSseEvent(res: ServerResponse, eventName: string, payload: Record<st
 
 function publishRosterEvent(params: {
   roomCode: string;
-  eventType: "sync" | "join" | "leave" | "start" | "phase" | "action" | "showdown";
+  eventType: "sync" | "join" | "leave" | "disconnect" | "start" | "phase" | "action" | "showdown";
   changedPlayerId?: string;
   changedDisplayName?: string;
 }): void {
@@ -125,6 +126,7 @@ function mapRoomErrorToStatus(
     | RoomCreationError
     | RoomActionError
     | RoomBlindConfigError
+    | RoomDisconnectError
     | RoomJoinError
     | RoomLeaveError
     | RoomHostControlError
@@ -227,6 +229,7 @@ const server = createServer(async (req, res) => {
 
     if (method === "GET" && url.pathname === "/api/rooms/stream") {
       const roomCode = url.searchParams.get("roomCode") ?? "";
+      const actorPlayerId = (url.searchParams.get("actorPlayerId") ?? "").trim();
 
       try {
         const roster = roomStore.getRoster(roomCode);
@@ -259,6 +262,23 @@ const server = createServer(async (req, res) => {
         req.on("close", () => {
           clearInterval(heartbeat);
           removeSubscriber(roster.roomCode, res);
+          if (!actorPlayerId) {
+            return;
+          }
+
+          try {
+            const disconnected = roomStore.disconnectPlayer(actorPlayerId, roster.roomCode);
+            if (disconnected.changedConnectionState || disconnected.autoFoldApplied) {
+              publishRosterEvent({
+                roomCode: disconnected.roomCode,
+                eventType: "disconnect",
+                changedPlayerId: disconnected.disconnectedPlayerId,
+                changedDisplayName: disconnected.disconnectedDisplayName
+              });
+            }
+          } catch {
+            // Ignore transient disconnect cleanup failures after stream closure.
+          }
         });
         return;
       } catch (error) {
@@ -305,6 +325,7 @@ const server = createServer(async (req, res) => {
         "/api/rooms",
         "/api/rooms/join",
         "/api/rooms/leave",
+        "/api/rooms/disconnect",
         "/api/rooms/blinds",
         "/api/rooms/start",
         "/api/rooms/action",
@@ -383,6 +404,35 @@ const server = createServer(async (req, res) => {
             changedPlayerId: result.leftPlayerId,
             changedDisplayName: result.leftDisplayName
           });
+          return;
+        }
+
+        if (url.pathname === "/api/rooms/disconnect") {
+          const { playerId, roomCode } = body as {
+            playerId?: unknown;
+            roomCode?: unknown;
+          };
+
+          if (typeof playerId !== "string") {
+            sendJson(res, 400, { error: "playerId must be a string." }, true);
+            return;
+          }
+
+          if (typeof roomCode !== "string") {
+            sendJson(res, 400, { error: "roomCode must be a string." }, true);
+            return;
+          }
+
+          const result = roomStore.disconnectPlayer(playerId, roomCode);
+          sendJson(res, 200, result, true);
+          if (result.changedConnectionState || result.autoFoldApplied) {
+            publishRosterEvent({
+              roomCode: result.roomCode,
+              eventType: "disconnect",
+              changedPlayerId: result.disconnectedPlayerId,
+              changedDisplayName: result.disconnectedDisplayName
+            });
+          }
           return;
         }
 
@@ -580,6 +630,7 @@ const server = createServer(async (req, res) => {
           error instanceof RoomCreationError ||
           error instanceof RoomActionError ||
           error instanceof RoomBlindConfigError ||
+          error instanceof RoomDisconnectError ||
           error instanceof RoomJoinError ||
           error instanceof RoomLeaveError ||
           error instanceof RoomHostControlError ||
