@@ -1288,3 +1288,70 @@ Next candidate features:
 
 Open risks/blockers:
 - Runtime still requires escalated execution in this sandbox for local port-binding checks (init/dev-smoke).
+
+# Session 2026-02-20 04:00 CST
+Goal:
+- Implement F-019 LAN-access readiness for mobile clients (bind behavior + shareable LAN addressing + remote join verification).
+
+Current baseline check:
+- init.sh: pass (with sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 3a76c30600698684750887397b9b453c11f57ea2
+- SESSION_SCOPE_PATHS:
+  - backend/src/dev-server.ts
+  - frontend/src/dev-preview.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Confirmed backend local-mode bind remains default `0.0.0.0`.
+- Added LAN-reachability startup output for backend:
+  - enumerates non-internal IPv4 interfaces,
+  - prints reachable URLs (loopback + LAN IPs) on server start.
+- Fixed frontend remote-access API resolution behavior:
+  - replaced hardcoded fallback `http://127.0.0.1:4174` with dynamic resolution using current page hostname + backend port when `API_BASE_URL` is unset,
+  - keeps explicit `API_BASE_URL` override support.
+- Added shareability cues in frontend shell:
+  - UI shows current page origin as share URL (`window.location.origin`),
+  - startup logs now print reachable frontend URLs including LAN IPs.
+- Updated frontend `/healthz` payload to expose API config mode (`configuredApiBaseUrl`, `backendPort`).
+- Flipped only `F-019.passes` from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend test suites all passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: UI e2e tool fallback order attempted
+- key outputs: playwright-mcp unavailable in current runtime toolset; puppeteer-mcp unavailable in current runtime toolset; fallback to chrome-devtools-mcp executed
+- commands: chrome-devtools e2e using LAN address `http://192.168.1.15:5173`
+- key outputs:
+  - lobby rendered over LAN with `Share URL: http://192.168.1.15:5173`
+  - host created room on LAN URL and entered waiting area (`roomCode=598574`)
+  - second page on same LAN URL joined via six-digit key; player reached room waiting area (`Players connected: 2`)
+  - host page synchronized roster and displayed join event (`GuestLAN joined the room.`)
+  - network request evidence showed frontend calling backend over LAN host, not loopback:
+    - `POST http://192.168.1.15:4174/api/rooms`
+    - `POST http://192.168.1.15:4174/api/rooms/reconnect`
+    - `GET http://192.168.1.15:4174/api/rooms/stream?...`
+- commands: bash init.sh
+- key outputs: baseline smoke passed (rerun with escalation for local bind)
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-019
+- key outputs: OK: only F-019.passes changed from false to true
+
+Files changed:
+- backend/src/dev-server.ts
+- frontend/src/dev-preview.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-020
+
+Open risks/blockers:
+- Runtime still requires escalated local port binding in this sandbox environment for dev/e2e server startup.

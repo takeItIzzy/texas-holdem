@@ -1,5 +1,6 @@
 import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import { networkInterfaces } from "node:os";
 
 import { BACKEND_BROADCAST_EVENTS } from "./contracts-consumer.ts";
 import {
@@ -24,6 +25,35 @@ const DEFAULT_ROOM_CLEANUP_INTERVAL_MS = 60 * 1000;
 
 const streamSubscribersByRoomCode = new Map<string, Set<ServerResponse>>();
 const streamCountByRoomActorKey = new Map<string, number>();
+
+function getLanIpv4Addresses(): string[] {
+  const interfaces = networkInterfaces();
+  const addresses = new Set<string>();
+
+  for (const entries of Object.values(interfaces)) {
+    if (!entries) {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (!entry || entry.family !== "IPv4" || entry.internal) {
+        continue;
+      }
+
+      addresses.add(entry.address);
+    }
+  }
+
+  return [...addresses];
+}
+
+function getAccessibleHosts(bindHost: string): string[] {
+  if (bindHost !== "0.0.0.0" && bindHost !== "::") {
+    return [bindHost];
+  }
+
+  return ["127.0.0.1", "localhost", ...getLanIpv4Addresses()];
+}
 
 function parseNonNegativeIntegerEnv(name: string, fallbackValue: number): number {
   const rawValue = process.env[name];
@@ -817,5 +847,9 @@ if (roomCleanupIntervalMs > 0) {
 }
 
 server.listen(port, host, () => {
+  const accessibleHosts = getAccessibleHosts(host);
   console.log(`backend dev server listening on http://${host}:${port}`);
+  for (const reachableHost of accessibleHosts) {
+    console.log(`backend reachable at http://${reachableHost}:${port}`);
+  }
 });

@@ -1,10 +1,66 @@
 import { createServer } from "node:http";
+import { networkInterfaces } from "node:os";
 
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number(process.env.PORT ?? 5173);
-const apiBaseUrl = process.env.API_BASE_URL ?? "http://127.0.0.1:4174";
+const DEFAULT_BACKEND_PORT = 4174;
+const configuredApiBaseUrl = (process.env.API_BASE_URL ?? "").trim();
+const backendPortFromEnv = Number(process.env.API_PORT ?? DEFAULT_BACKEND_PORT);
+const resolvedBackendPort =
+  Number.isFinite(backendPortFromEnv) && backendPortFromEnv > 0
+    ? Math.floor(backendPortFromEnv)
+    : DEFAULT_BACKEND_PORT;
 
 type RouteKey = "lobby" | "create-room" | "join-room" | "room";
+
+function getLanIpv4Addresses(): string[] {
+  const interfaces = networkInterfaces();
+  const addresses = new Set<string>();
+
+  for (const entries of Object.values(interfaces)) {
+    if (!entries) {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (!entry || entry.family !== "IPv4" || entry.internal) {
+        continue;
+      }
+
+      addresses.add(entry.address);
+    }
+  }
+
+  return [...addresses];
+}
+
+function getAccessibleHosts(bindHost: string): string[] {
+  if (bindHost !== "0.0.0.0" && bindHost !== "::") {
+    return [bindHost];
+  }
+
+  return ["127.0.0.1", "localhost", ...getLanIpv4Addresses()];
+}
+
+function renderApiBaseScript(): string {
+  return `
+  const configuredApiBaseUrl = ${JSON.stringify(configuredApiBaseUrl)};
+  const backendPort = ${resolvedBackendPort};
+  const resolveApiBaseUrl = () => {
+    if (configuredApiBaseUrl) {
+      return configuredApiBaseUrl;
+    }
+    const protocol = window.location.protocol === "https:" ? "https:" : "http:";
+    const hostname = window.location.hostname || "127.0.0.1";
+    return protocol + "//" + hostname + ":" + String(backendPort);
+  };
+  const apiBaseUrl = resolveApiBaseUrl();
+`;
+}
+
+const backendTargetHint = configuredApiBaseUrl
+  ? configuredApiBaseUrl
+  : "auto-resolve current host on port " + String(resolvedBackendPort);
 
 const styles = `
 :root {
@@ -238,13 +294,22 @@ function htmlLayout(opts: {
           <span class="badge">Party local mode</span>
           <h1>${opts.title}</h1>
           <p>${opts.subtitle}</p>
-          <p class="tip">Backend target: ${apiBaseUrl}</p>
+          <p class="tip">Backend target: ${backendTargetHint}</p>
+          <p class="tip">Share URL: <code data-testid="share-url-text">loading...</code></p>
         </header>
         <section class="content">
           ${opts.body}
         </section>
       </section>
     </main>
+    <script>
+      (() => {
+        const shareUrlText = document.querySelector('[data-testid="share-url-text"]');
+        if (shareUrlText) {
+          shareUrlText.textContent = window.location.origin;
+        }
+      })();
+    </script>
     ${opts.script ?? ""}
   </body>
 </html>`;
@@ -279,7 +344,7 @@ function lobbyPage(): string {
 function createRoomPage(): string {
   const script = `<script>
 (() => {
-  const apiBaseUrl = ${JSON.stringify(apiBaseUrl)};
+${renderApiBaseScript()}
   const form = document.querySelector('[data-testid="create-room-form"]');
   if (!form) {
     return;
@@ -402,7 +467,7 @@ function createRoomPage(): string {
 function joinRoomPage(): string {
   const script = `<script>
 (() => {
-  const apiBaseUrl = ${JSON.stringify(apiBaseUrl)};
+${renderApiBaseScript()}
   const form = document.querySelector('[data-testid="join-room-form"]');
   if (!form) {
     return;
@@ -548,7 +613,7 @@ function joinRoomPage(): string {
 function roomPage(): string {
   const script = `<script>
 (() => {
-  const apiBaseUrl = ${JSON.stringify(apiBaseUrl)};
+${renderApiBaseScript()}
   const params = new URLSearchParams(window.location.search);
   let roomCode = (params.get("roomCode") || "").trim();
   let reconnectToken = (params.get("reconnectToken") || "").trim();
@@ -1121,7 +1186,13 @@ const server = createServer((req, res) => {
   if (url.pathname === "/healthz") {
     res.statusCode = 200;
     res.setHeader("Content-Type", "application/json; charset=utf-8");
-    res.end(JSON.stringify({ status: "ok", apiBaseUrl }));
+    res.end(
+      JSON.stringify({
+        status: "ok",
+        configuredApiBaseUrl,
+        backendPort: resolvedBackendPort
+      })
+    );
     return;
   }
 
@@ -1159,5 +1230,9 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, host, () => {
+  const accessibleHosts = getAccessibleHosts(host);
   console.log(`frontend preview server listening on http://${host}:${port}`);
+  for (const reachableHost of accessibleHosts) {
+    console.log(`frontend reachable at http://${reachableHost}:${port}`);
+  }
 });
