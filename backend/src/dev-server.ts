@@ -137,6 +137,8 @@ function mapRoomErrorToStatus(
     ROOM_NOT_JOINABLE: 409,
     ROOM_NOT_WAITING: 409,
     ROOM_NOT_IN_HAND: 409,
+    HAND_NOT_INITIALIZED: 409,
+    DECK_EXHAUSTED: 500,
     HOST_LEAVE_NOT_ALLOWED: 409,
     INVALID_PLAYER_COUNT_TO_START: 409,
     HOST_ONLY_ACTION: 403,
@@ -252,6 +254,34 @@ const server = createServer(async (req, res) => {
           return;
         }
         sendJson(res, 500, { error: "Unable to open room stream." }, true);
+        return;
+      }
+    }
+
+    if (method === "GET" && url.pathname === "/api/rooms/hand-view") {
+      const roomCode = url.searchParams.get("roomCode");
+      const actorPlayerId = url.searchParams.get("actorPlayerId");
+
+      if (!roomCode) {
+        sendJson(res, 400, { error: "roomCode query param is required." }, true);
+        return;
+      }
+
+      if (!actorPlayerId) {
+        sendJson(res, 400, { error: "actorPlayerId query param is required." }, true);
+        return;
+      }
+
+      try {
+        const snapshot = roomStore.getPlayerHandView(actorPlayerId, roomCode);
+        sendJson(res, 200, { ...snapshot }, true);
+        return;
+      } catch (error) {
+        if (error instanceof RoomHandStateError || error instanceof RoomJoinError) {
+          sendJson(res, mapRoomErrorToStatus(error), { error: error.message, code: error.code }, true);
+          return;
+        }
+        sendJson(res, 500, { error: "Unable to load hand view." }, true);
         return;
       }
     }

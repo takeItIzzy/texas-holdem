@@ -468,3 +468,59 @@ Next candidate features:
 
 Open risks/blockers:
 - UI e2e tool fallback order not required for this feature because F-007 verification is integration-automation (`node-test`) plus API-level end-to-end sequence.
+
+# Session 2026-02-20 00:31 CST
+Goal:
+- Implement F-008 52-card shuffle/deal flow with staged community reveals and private-card visibility controls.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 2e272c53923acd70e6943fd6a5dd9c4f38554ed3
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added standard 52-card deck generation and unbiased Fisher-Yates shuffle at hand start.
+- Added per-hand runtime storage for remaining deck and per-player private hole cards.
+- Extended `startGame` to deal exactly two private cards to each connected player while keeping deck remainder.
+- Extended phase advancement to reveal community cards by street (`flop=3`, `turn=1`, `river=1`).
+- Added per-player hand-view snapshot model and room-store API (`getPlayerHandView`) for recipient-scoped card visibility.
+- Ensured pre-showdown privacy: other players’ private cards remain hidden (null + hidden count) until showdown.
+- Added backend endpoint `GET /api/rooms/hand-view` and error mappings for hand-runtime/deck errors.
+- Extended backend tests for full-deck uniqueness, private-card dealing, community reveal sequencing, and anti-leak behavior before showdown.
+- Flipped only F-008.passes from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend tests passed; backend includes new deck/deal/reveal/privacy tests
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: API e2e on backend `127.0.0.1:4174` (create -> join x2 -> start -> hand-view preflop -> advance to flop/turn/river -> hand-view river -> advance showdown -> hand-view showdown)
+- key outputs: `start_street=preflop`; preflop host holeCards count=2 and opponent holeCards=null with hidden count=2; community counts progressed 3/4/5 on flop/turn/river; at river opponents still hidden; at showdown opponents revealed with holeCards length=2; all visible cards in showdown snapshot were unique (`visible_unique_count=11`, `visible_total_count=11`)
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-008
+- key outputs: OK: only F-008.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-009
+
+Open risks/blockers:
+- Card visibility API currently exposes full hole cards for all players at showdown only; later showdown resolution (F-013) should align this payload with final winning-hand disclosure details.

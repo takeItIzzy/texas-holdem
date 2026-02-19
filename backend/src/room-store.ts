@@ -12,9 +12,18 @@ const ROOM_CODE_ATTEMPT_LIMIT = 1_000;
 const DISPLAY_NAME_MAX_LENGTH = 24;
 const MAX_PLAYERS_PER_ROOM = 9;
 const MIN_PLAYERS_TO_START = 2;
+const PRIVATE_CARDS_PER_PLAYER = 2;
+const FLOP_CARD_COUNT = 3;
+const TURN_OR_RIVER_CARD_COUNT = 1;
 const HAND_STREET_SEQUENCE = ["preflop", "flop", "turn", "river", "showdown", "complete"] as const;
+const CARD_RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "T", "J", "Q", "K", "A"] as const;
+const CARD_SUITS = ["c", "d", "h", "s"] as const;
+const STANDARD_DECK = CARD_SUITS.flatMap((suit) =>
+  CARD_RANKS.map((rank) => `${rank}${suit}`)
+);
 
 type HandStreet = (typeof HAND_STREET_SEQUENCE)[number];
+type CardCode = (typeof STANDARD_DECK)[number];
 
 export type RoomStatus = "waiting" | "in-hand" | "dissolved";
 
@@ -66,6 +75,8 @@ export type RoomHandStateErrorCode =
   | "ACTOR_NOT_FOUND"
   | "HOST_ONLY_ACTION"
   | "ROOM_NOT_IN_HAND"
+  | "HAND_NOT_INITIALIZED"
+  | "DECK_EXHAUSTED"
   | "EXPECTED_STREET_INVALID"
   | "HAND_PHASE_OUT_OF_ORDER"
   | "HAND_ALREADY_COMPLETE";
@@ -129,9 +140,37 @@ export interface RoomRosterSnapshot {
   handNumber: number;
   street: Street;
   actingPlayerId: string | null;
+  communityCards: CardCode[];
   expectedNextActions: HandExpectedAction[];
   playerCount: number;
   players: RoomRosterPlayer[];
+}
+
+export interface PlayerHandViewPlayer {
+  playerId: string;
+  displayName: string;
+  seatIndex: number;
+  isConnected: boolean;
+  isSelf: boolean;
+  holeCards: CardCode[] | null;
+  hiddenHoleCardCount: number;
+}
+
+export interface PlayerHandViewSnapshot {
+  roomCode: string;
+  roomStatus: RoomStatus;
+  handNumber: number;
+  street: Street;
+  communityCards: CardCode[];
+  expectedNextActions: HandExpectedAction[];
+  actingPlayerId: string | null;
+  holeCards: CardCode[];
+  players: PlayerHandViewPlayer[];
+}
+
+interface HandRuntime {
+  deck: CardCode[];
+  holeCardsByPlayerId: Map<string, CardCode[]>;
 }
 
 export interface RoomRecord {
@@ -141,6 +180,7 @@ export interface RoomRecord {
   createdAtMs: number;
   status: RoomStatus;
   state: RoomStateSnapshot;
+  handRuntime: HandRuntime | null;
 }
 
 export interface CreateRoomResult {
@@ -195,6 +235,7 @@ export interface RoomStore {
     roomCode: string,
     expectedCurrentStreet: string
   ): AdvanceHandPhaseResult;
+  getPlayerHandView(actorPlayerId: string, roomCode: string): PlayerHandViewSnapshot;
   dissolveRoom(actorPlayerId: string, roomCode: string): DissolveRoomResult;
   getRoster(roomCode: string): RoomRosterSnapshot;
   hasRoom(roomCode: string): boolean;
@@ -210,6 +251,19 @@ const NEXT_STREET_BY_CURRENT: Record<HandStreet, HandStreet | null> = {
   showdown: "complete",
   complete: null
 };
+
+function createShuffledDeck(): CardCode[] {
+  const deck = [...STANDARD_DECK];
+
+  for (let index = deck.length - 1; index > 0; index -= 1) {
+    const swapIndex = randomInt(0, index + 1);
+    const current = deck[index]!;
+    deck[index] = deck[swapIndex]!;
+    deck[swapIndex] = current;
+  }
+
+  return deck;
+}
 
 function defaultRoomCodeGenerator(): string {
   return String(randomInt(ROOM_CODE_MIN, ROOM_CODE_MAX_EXCLUSIVE)).padStart(6, "0");
@@ -339,6 +393,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       handNumber: room.state.handNumber,
       street: room.state.street,
       actingPlayerId: room.state.actingPlayerId,
+      communityCards: room.state.communityCards.map((card) => card as CardCode),
       expectedNextActions: getExpectedNextActions(room.state.street, room.status),
       playerCount: room.state.players.filter((player) => player.isConnected).length,
       players: room.state.players.map((player) => ({
@@ -382,7 +437,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       hostDisplayName: normalizedDisplayName,
       createdAtMs: nowMs(),
       status: "waiting",
-      state
+      state,
+      handRuntime: null
     };
 
     roomsByCode.set(roomCode, record);
@@ -479,13 +535,65 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     };
   }
 
-  function selectActingPlayerId(room: RoomRecord): string | null {
-    const connected = room.state.players
+  function getConnectedPlayersSorted(room: RoomRecord): RoomStateSnapshot["players"] {
+    return room.state.players
       .filter((player) => player.isConnected)
       .slice()
       .sort((left, right) => left.seatIndex - right.seatIndex);
+  }
+
+  function selectActingPlayerId(room: RoomRecord): string | null {
+    const connected = getConnectedPlayersSorted(room);
 
     return connected[0]?.playerId ?? null;
+  }
+
+  function initializeHandRuntime(room: RoomRecord): void {
+    const connected = getConnectedPlayersSorted(room);
+    const deck = createShuffledDeck();
+    const holeCardsByPlayerId = new Map<string, CardCode[]>();
+
+    for (const player of connected) {
+      holeCardsByPlayerId.set(player.playerId, []);
+    }
+
+    for (let dealRound = 0; dealRound < PRIVATE_CARDS_PER_PLAYER; dealRound += 1) {
+      for (const player of connected) {
+        const card = deck.pop();
+        if (!card) {
+          throw new RoomHandStateError("DECK_EXHAUSTED", "Deck exhausted while dealing private cards.");
+        }
+        holeCardsByPlayerId.get(player.playerId)?.push(card);
+      }
+    }
+
+    room.handRuntime = {
+      deck,
+      holeCardsByPlayerId
+    };
+  }
+
+  function requireHandRuntime(room: RoomRecord): HandRuntime {
+    if (!room.handRuntime) {
+      throw new RoomHandStateError("HAND_NOT_INITIALIZED", "Hand has not been initialized with shuffled cards.");
+    }
+
+    return room.handRuntime;
+  }
+
+  function drawCards(room: RoomRecord, count: number): CardCode[] {
+    const runtime = requireHandRuntime(room);
+    const cards: CardCode[] = [];
+
+    for (let drawIndex = 0; drawIndex < count; drawIndex += 1) {
+      const card = runtime.deck.pop();
+      if (!card) {
+        throw new RoomHandStateError("DECK_EXHAUSTED", "Deck exhausted while drawing cards.");
+      }
+      cards.push(card);
+    }
+
+    return cards;
   }
 
   function startGame(actorPlayerId: string, roomCode: string): StartGameResult {
@@ -523,10 +631,12 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     room.state.pot = 0;
     room.state.highestBet = 0;
     room.state.communityCards = [];
+    room.handRuntime = null;
     for (const player of room.state.players) {
       player.hasFolded = false;
       player.isAllIn = false;
     }
+    initializeHandRuntime(room);
     room.state.actingPlayerId = selectActingPlayerId(room);
 
     const roster = buildRosterSnapshot(room);
@@ -584,6 +694,12 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       throw new RoomHandStateError("HAND_ALREADY_COMPLETE", "Hand is already complete.");
     }
 
+    if (currentStreet === "preflop") {
+      room.state.communityCards.push(...drawCards(room, FLOP_CARD_COUNT));
+    } else if (currentStreet === "flop" || currentStreet === "turn") {
+      room.state.communityCards.push(...drawCards(room, TURN_OR_RIVER_CARD_COUNT));
+    }
+
     room.state.street = nextStreet;
     room.state.actingPlayerId =
       nextStreet === "showdown" || nextStreet === "complete" ? null : selectActingPlayerId(room);
@@ -595,6 +711,78 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       advancedByPlayerId: actor.playerId,
       advancedByDisplayName: actor.displayName,
       previousStreet: currentStreet
+    };
+  }
+
+  function getPlayerHandView(actorPlayerId: string, roomCode: string): PlayerHandViewSnapshot {
+    const normalizedRoomCode = normalizeRoomCodeForHandAction(roomCode);
+    const room = roomsByCode.get(normalizedRoomCode);
+
+    if (!room) {
+      throw new RoomHandStateError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    const actor = room.state.players.find((player) => player.playerId === actorPlayerId && player.isConnected);
+    if (!actor) {
+      throw new RoomHandStateError("ACTOR_NOT_FOUND", "Acting player is not active in this room.");
+    }
+
+    const revealAllHoleCards = room.state.street === "showdown" || room.state.street === "complete";
+    const runtime = room.handRuntime;
+    const actorHoleCards = runtime?.holeCardsByPlayerId.get(actorPlayerId) ?? [];
+
+    const players = room.state.players
+      .slice()
+      .sort((left, right) => left.seatIndex - right.seatIndex)
+      .map((player) => {
+        const playerCards = runtime?.holeCardsByPlayerId.get(player.playerId) ?? [];
+        const isSelf = player.playerId === actorPlayerId;
+
+        if (isSelf) {
+          return {
+            playerId: player.playerId,
+            displayName: player.displayName,
+            seatIndex: player.seatIndex,
+            isConnected: player.isConnected,
+            isSelf: true,
+            holeCards: [...playerCards],
+            hiddenHoleCardCount: 0
+          };
+        }
+
+        if (revealAllHoleCards) {
+          return {
+            playerId: player.playerId,
+            displayName: player.displayName,
+            seatIndex: player.seatIndex,
+            isConnected: player.isConnected,
+            isSelf: false,
+            holeCards: [...playerCards],
+            hiddenHoleCardCount: 0
+          };
+        }
+
+        return {
+          playerId: player.playerId,
+          displayName: player.displayName,
+          seatIndex: player.seatIndex,
+          isConnected: player.isConnected,
+          isSelf: false,
+          holeCards: null,
+          hiddenHoleCardCount: playerCards.length
+        };
+      });
+
+    return {
+      roomCode: room.roomCode,
+      roomStatus: room.status,
+      handNumber: room.state.handNumber,
+      street: room.state.street,
+      communityCards: room.state.communityCards.map((card) => card as CardCode),
+      expectedNextActions: getExpectedNextActions(room.state.street, room.status),
+      actingPlayerId: room.state.actingPlayerId,
+      holeCards: [...actorHoleCards],
+      players
     };
   }
 
@@ -648,6 +836,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     leaveRoom,
     startGame,
     advanceHandPhase,
+    getPlayerHandView,
     dissolveRoom,
     getRoster,
     hasRoom(roomCode: string): boolean {

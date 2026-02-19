@@ -209,6 +209,7 @@ test("start game is host-only and requires between 2 and 9 connected players", (
   assert.equal(started.roomStatus, "in-hand");
   assert.equal(started.handNumber, 1);
   assert.equal(started.street, "preflop");
+  assert.equal(started.communityCards.length, 0);
   assert.equal(started.actingPlayerId, created.hostPlayerId);
   assert.deepEqual(started.expectedNextActions, ["collect_preflop_actions", "advance_to_flop"]);
   assert.equal(started.playerCount, 2);
@@ -219,6 +220,49 @@ test("start game is host-only and requires between 2 and 9 connected players", (
     assert.equal(error.code, "ROOM_NOT_JOINABLE");
     return true;
   });
+});
+
+test("start game shuffles one unique deck and deals two private cards per connected player", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700007",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
+
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+
+  const hostView = roomStore.getPlayerHandView(created.hostPlayerId, created.roomCode);
+  const p1View = roomStore.getPlayerHandView(p1.joinedPlayerId, created.roomCode);
+  const p2View = roomStore.getPlayerHandView(p2.joinedPlayerId, created.roomCode);
+
+  assert.equal(hostView.holeCards.length, 2);
+  assert.equal(p1View.holeCards.length, 2);
+  assert.equal(p2View.holeCards.length, 2);
+  assert.equal(hostView.communityCards.length, 0);
+
+  const hostCards = hostView.holeCards;
+  const p1Cards = p1View.holeCards;
+  const p2Cards = p2View.holeCards;
+  const dealtSet = new Set([...hostCards, ...p1Cards, ...p2Cards]);
+  assert.equal(dealtSet.size, 6);
+
+  const room = roomStore.getRoom(created.roomCode);
+  assert.ok(room?.handRuntime);
+  assert.equal(room?.handRuntime?.deck.length, 46);
+  const fullDeckSet = new Set([
+    ...(room?.handRuntime?.deck ?? []),
+    ...hostCards,
+    ...p1Cards,
+    ...p2Cards
+  ]);
+  assert.equal(fullDeckSet.size, 52);
 });
 
 test("advance hand phase follows deterministic order and publishes next expected actions", () => {
@@ -240,16 +284,19 @@ test("advance hand phase follows deterministic order and publishes next expected
   const flop = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop");
   assert.equal(flop.previousStreet, "preflop");
   assert.equal(flop.street, "flop");
+  assert.equal(flop.communityCards.length, 3);
   assert.deepEqual(flop.expectedNextActions, ["collect_flop_actions", "advance_to_turn"]);
 
   const turn = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "flop");
   assert.equal(turn.previousStreet, "flop");
   assert.equal(turn.street, "turn");
+  assert.equal(turn.communityCards.length, 4);
   assert.deepEqual(turn.expectedNextActions, ["collect_turn_actions", "advance_to_river"]);
 
   const river = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "turn");
   assert.equal(river.previousStreet, "turn");
   assert.equal(river.street, "river");
+  assert.equal(river.communityCards.length, 5);
   assert.deepEqual(river.expectedNextActions, ["collect_river_actions", "advance_to_showdown"]);
 
   const showdown = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river");
@@ -266,7 +313,54 @@ test("advance hand phase follows deterministic order and publishes next expected
 
   const roster = roomStore.getRoster(created.roomCode);
   assert.equal(roster.street, "complete");
+  assert.equal(roster.communityCards.length, 5);
   assert.deepEqual(roster.expectedNextActions, ["start_next_hand"]);
+});
+
+test("player hand view never leaks other private cards before showdown", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700008",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+
+  const hostPreflopView = roomStore.getPlayerHandView(created.hostPlayerId, created.roomCode);
+  const otherPlayerFromHost = hostPreflopView.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.ok(otherPlayerFromHost);
+  assert.equal(otherPlayerFromHost?.holeCards, null);
+  assert.equal(otherPlayerFromHost?.hiddenHoleCardCount, 2);
+
+  const playerPreflopView = roomStore.getPlayerHandView(joined.joinedPlayerId, created.roomCode);
+  const hostFromPlayer = playerPreflopView.players.find((player) => player.playerId === created.hostPlayerId);
+  assert.ok(hostFromPlayer);
+  assert.equal(hostFromPlayer?.holeCards, null);
+  assert.equal(hostFromPlayer?.hiddenHoleCardCount, 2);
+
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "flop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "turn");
+
+  const riverView = roomStore.getPlayerHandView(created.hostPlayerId, created.roomCode);
+  assert.equal(riverView.street, "river");
+  assert.equal(riverView.communityCards.length, 5);
+  const riverOpponent = riverView.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.equal(riverOpponent?.holeCards, null);
+  assert.equal(riverOpponent?.hiddenHoleCardCount, 2);
+
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river");
+  const showdownView = roomStore.getPlayerHandView(created.hostPlayerId, created.roomCode);
+  assert.equal(showdownView.street, "showdown");
+  const showdownOpponent = showdownView.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.ok(showdownOpponent?.holeCards);
+  assert.equal(showdownOpponent?.holeCards?.length, 2);
+  assert.equal(showdownOpponent?.hiddenHoleCardCount, 0);
 });
 
 test("advance hand phase rejects duplicate and out-of-order transitions", () => {
