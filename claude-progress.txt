@@ -1734,3 +1734,54 @@ Next candidate features:
 
 Open risks/blockers:
 - Local port binding in this sandbox still requires escalation for baseline/dev server checks.
+
+# Session 2026-02-20 05:24 CST
+Goal:
+- Complete F-025 by validating high-risk rules edge cases through automated regression scenarios.
+
+Current baseline check:
+- init.sh: pass (with sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: d1799741afb8cc95f41da2f9791da03c9654c64a
+- SESSION_SCOPE_PATHS:
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Confirmed F-025 acceptance scenarios are covered by existing deterministic backend regression tests:
+  - side-pot distribution with uneven all-in stacks,
+  - split-pot tie behavior and chip remainder handling,
+  - disconnect/forced-fold paths preserving showdown completion.
+- Re-verified these scenarios with automated test runs and no acceptance-step weakening.
+- Flipped only `F-025.passes` from `false` to `true`.
+
+Verification evidence:
+- commands: npm run test --workspace backend
+- key outputs: backend suite passed (`37` tests) including high-risk scenario tests:
+  - `pot breakdown partitions main and side pots for uneven all-in amounts with per-pot eligibility`
+  - `resolveShowdown splits tied pots deterministically by seat order`
+  - `disconnect during active hand auto-folds actor, reassigns host, and keeps action flow progressing`
+  - `disconnect can short-circuit to showdown and new host can resolve completion`
+- commands: npm run test
+- key outputs: shared/backend/frontend test suites all passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-025
+- key outputs: OK: only F-025.passes changed from false to true
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-026
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires escalation for baseline/dev server checks.
