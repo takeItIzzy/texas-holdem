@@ -1,4 +1,4 @@
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
 
@@ -15,6 +15,7 @@ import {
   RoomReconnectError,
   createRoomStore
 } from "./room-store.ts";
+import { JoinAttemptThrottle } from "./join-attempt-throttle.ts";
 
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number(process.env.PORT ?? 4174);
@@ -22,6 +23,9 @@ const roomStore = createRoomStore();
 const MAX_JSON_BODY_BYTES = 16 * 1024;
 const DEFAULT_ROOM_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_ROOM_CLEANUP_INTERVAL_MS = 60 * 1000;
+const DEFAULT_JOIN_INVALID_ATTEMPT_LIMIT = 5;
+const DEFAULT_JOIN_INVALID_WINDOW_MS = 60 * 1000;
+const DEFAULT_JOIN_INVALID_BLOCK_MS = 60 * 1000;
 
 const streamSubscribersByRoomCode = new Map<string, Set<ServerResponse>>();
 const streamCountByRoomActorKey = new Map<string, number>();
@@ -77,6 +81,23 @@ const roomCleanupIntervalMs = parseNonNegativeIntegerEnv(
   "ROOM_CLEANUP_INTERVAL_MS",
   DEFAULT_ROOM_CLEANUP_INTERVAL_MS
 );
+const joinInvalidAttemptLimit = parseNonNegativeIntegerEnv(
+  "JOIN_INVALID_ATTEMPT_LIMIT",
+  DEFAULT_JOIN_INVALID_ATTEMPT_LIMIT
+);
+const joinInvalidWindowMs = parseNonNegativeIntegerEnv(
+  "JOIN_INVALID_WINDOW_MS",
+  DEFAULT_JOIN_INVALID_WINDOW_MS
+);
+const joinInvalidBlockMs = parseNonNegativeIntegerEnv(
+  "JOIN_INVALID_BLOCK_MS",
+  DEFAULT_JOIN_INVALID_BLOCK_MS
+);
+const joinAttemptThrottle = new JoinAttemptThrottle({
+  maxInvalidAttempts: joinInvalidAttemptLimit,
+  windowMs: joinInvalidWindowMs,
+  blockMs: joinInvalidBlockMs
+});
 
 function buildRoomActorKey(roomCode: string, actorPlayerId: string): string {
   return `${roomCode}:${actorPlayerId}`;
@@ -119,6 +140,67 @@ function sendJson(
     setApiCorsHeaders(res);
   }
   res.end(JSON.stringify(payload));
+}
+
+function sendCodeError(
+  res: ServerResponse,
+  statusCode: number,
+  code: string,
+  message: string,
+  options: {
+    useCors?: boolean;
+    retryAfterSeconds?: number;
+  } = {}
+): void {
+  if (typeof options.retryAfterSeconds === "number") {
+    const retryAfterSeconds = Math.max(1, Math.floor(options.retryAfterSeconds));
+    res.setHeader("Retry-After", String(retryAfterSeconds));
+  }
+
+  sendJson(
+    res,
+    statusCode,
+    {
+      error: message,
+      code
+    },
+    options.useCors ?? false
+  );
+}
+
+function extractClientSessionKey(req: IncomingMessage): string {
+  const forwarded = req.headers["x-forwarded-for"];
+  const forwardedValue = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const forwardedAddress =
+    typeof forwardedValue === "string" ? forwardedValue.split(",")[0]?.trim() ?? "" : "";
+  const realIpHeader = req.headers["x-real-ip"];
+  const realIpValue =
+    typeof realIpHeader === "string"
+      ? realIpHeader.trim()
+      : Array.isArray(realIpHeader)
+        ? (realIpHeader[0] ?? "").trim()
+        : "";
+  const remoteAddress = req.socket.remoteAddress?.trim() ?? "";
+  const userAgentHeader = req.headers["user-agent"];
+  const userAgent =
+    typeof userAgentHeader === "string"
+      ? userAgentHeader.trim().slice(0, 120)
+      : Array.isArray(userAgentHeader)
+        ? (userAgentHeader[0] ?? "").trim().slice(0, 120)
+        : "";
+  const baseAddress = forwardedAddress || realIpValue || remoteAddress || "unknown-address";
+  const baseAgent = userAgent || "unknown-agent";
+  return `${baseAddress}|${baseAgent}`;
+}
+
+function shouldCountJoinInvalidAttempt(errorCode: string): boolean {
+  return [
+    "DISPLAY_NAME_REQUIRED",
+    "DISPLAY_NAME_TOO_LONG",
+    "DISPLAY_NAME_INVALID_CHARACTERS",
+    "ROOM_CODE_INVALID",
+    "ROOM_NOT_FOUND"
+  ].includes(errorCode);
 }
 
 function sendSseEvent(res: ServerResponse, eventName: string, payload: Record<string, unknown>): void {
@@ -250,6 +332,7 @@ function mapRoomErrorToStatus(
   const statusByCode: Record<string, number> = {
     DISPLAY_NAME_REQUIRED: 400,
     DISPLAY_NAME_TOO_LONG: 400,
+    DISPLAY_NAME_INVALID_CHARACTERS: 400,
     ROOM_CODE_INVALID: 400,
     ROOM_NOT_FOUND: 404,
     PLAYER_NOT_FOUND: 404,
@@ -284,7 +367,7 @@ function mapRoomErrorToStatus(
   return statusByCode[error.code] ?? 500;
 }
 
-function readJsonBody(req: import("node:http").IncomingMessage): Promise<unknown> {
+function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let body = "";
     let bytes = 0;
@@ -462,14 +545,26 @@ const server = createServer(async (req, res) => {
       try {
         const body = await readJsonBody(req);
         if (!body || typeof body !== "object") {
-          sendJson(res, 400, { error: "Request body must be a JSON object." }, true);
+          sendCodeError(
+            res,
+            400,
+            "REQUEST_BODY_INVALID",
+            "Request body must be a JSON object.",
+            { useCors: true }
+          );
           return;
         }
 
         if (url.pathname === "/api/rooms") {
           const { displayName } = body as { displayName?: unknown };
           if (typeof displayName !== "string") {
-            sendJson(res, 400, { error: "displayName must be a string." }, true);
+            sendCodeError(
+              res,
+              400,
+              "DISPLAY_NAME_TYPE_INVALID",
+              "displayName must be a string.",
+              { useCors: true }
+            );
             return;
           }
 
@@ -479,30 +574,107 @@ const server = createServer(async (req, res) => {
         }
 
         if (url.pathname === "/api/rooms/join") {
+          const clientSessionKey = extractClientSessionKey(req);
+          const joinGate = joinAttemptThrottle.check(clientSessionKey);
+          if (!joinGate.allowed) {
+            sendCodeError(
+              res,
+              429,
+              "JOIN_RATE_LIMITED",
+              "Too many invalid join attempts. Please wait and try again.",
+              {
+                useCors: true,
+                retryAfterSeconds: Math.ceil(joinGate.retryAfterMs / 1000)
+              }
+            );
+            return;
+          }
+
           const { displayName, roomCode } = body as {
             displayName?: unknown;
             roomCode?: unknown;
           };
 
           if (typeof displayName !== "string") {
-            sendJson(res, 400, { error: "displayName must be a string." }, true);
+            const decision = joinAttemptThrottle.recordInvalid(clientSessionKey);
+            if (!decision.allowed) {
+              sendCodeError(
+                res,
+                429,
+                "JOIN_RATE_LIMITED",
+                "Too many invalid join attempts. Please wait and try again.",
+                {
+                  useCors: true,
+                  retryAfterSeconds: Math.ceil(decision.retryAfterMs / 1000)
+                }
+              );
+              return;
+            }
+            sendCodeError(
+              res,
+              400,
+              "DISPLAY_NAME_TYPE_INVALID",
+              "displayName must be a string.",
+              { useCors: true }
+            );
             return;
           }
 
           if (typeof roomCode !== "string") {
-            sendJson(res, 400, { error: "roomCode must be a string." }, true);
+            const decision = joinAttemptThrottle.recordInvalid(clientSessionKey);
+            if (!decision.allowed) {
+              sendCodeError(
+                res,
+                429,
+                "JOIN_RATE_LIMITED",
+                "Too many invalid join attempts. Please wait and try again.",
+                {
+                  useCors: true,
+                  retryAfterSeconds: Math.ceil(decision.retryAfterMs / 1000)
+                }
+              );
+              return;
+            }
+            sendCodeError(
+              res,
+              400,
+              "ROOM_CODE_TYPE_INVALID",
+              "roomCode must be a string.",
+              { useCors: true }
+            );
             return;
           }
 
-          const result = roomStore.joinRoom(displayName, roomCode);
-          sendJson(res, 200, result, true);
-          publishRosterEvent({
-            roomCode: result.roomCode,
-            eventType: "join",
-            changedPlayerId: result.joinedPlayerId,
-            changedDisplayName: result.joinedDisplayName
-          });
-          return;
+          try {
+            const result = roomStore.joinRoom(displayName, roomCode);
+            joinAttemptThrottle.recordSuccess(clientSessionKey);
+            sendJson(res, 200, result, true);
+            publishRosterEvent({
+              roomCode: result.roomCode,
+              eventType: "join",
+              changedPlayerId: result.joinedPlayerId,
+              changedDisplayName: result.joinedDisplayName
+            });
+            return;
+          } catch (error) {
+            if (error instanceof RoomJoinError && shouldCountJoinInvalidAttempt(error.code)) {
+              const decision = joinAttemptThrottle.recordInvalid(clientSessionKey);
+              if (!decision.allowed) {
+                sendCodeError(
+                  res,
+                  429,
+                  "JOIN_RATE_LIMITED",
+                  "Too many invalid join attempts. Please wait and try again.",
+                  {
+                    useCors: true,
+                    retryAfterSeconds: Math.ceil(decision.retryAfterMs / 1000)
+                  }
+                );
+                return;
+              }
+            }
+            throw error;
+          }
         }
 
         if (url.pathname === "/api/rooms/reconnect") {
@@ -813,21 +985,29 @@ const server = createServer(async (req, res) => {
         }
 
         if (error instanceof Error && error.message === "INVALID_JSON") {
-          sendJson(res, 400, { error: "Invalid JSON body." }, true);
+          sendCodeError(res, 400, "REQUEST_JSON_INVALID", "Invalid JSON body.", { useCors: true });
           return;
         }
 
         if (error instanceof Error && error.message === "BODY_TOO_LARGE") {
-          sendJson(res, 413, { error: "Request body is too large." }, true);
+          sendCodeError(res, 413, "REQUEST_BODY_TOO_LARGE", "Request body is too large.", {
+            useCors: true
+          });
           return;
         }
 
-        sendJson(res, 500, { error: "Unexpected server error while processing room request." }, true);
+        sendCodeError(
+          res,
+          500,
+          "ROOM_REQUEST_FAILED",
+          "Unexpected server error while processing room request.",
+          { useCors: true }
+        );
         return;
       }
     }
 
-    sendJson(res, 404, { error: "API route not found." }, true);
+    sendCodeError(res, 404, "API_ROUTE_NOT_FOUND", "API route not found.", { useCors: true });
     return;
   }
 

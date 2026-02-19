@@ -1605,3 +1605,69 @@ Next candidate features:
 
 Open risks/blockers:
 - Local port binding in this sandbox still requires escalation for baseline/dev server checks.
+
+# Session 2026-02-20 05:09 CST
+Goal:
+- Implement F-022 input validation and lightweight abuse controls for room-key/player-name entry points.
+
+Current baseline check:
+- init.sh: pass (with sandbox escalation for local port bind)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: ccb8b1280986fa3df3d471298807a7ed6ee10cf3
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/src/join-attempt-throttle.ts
+  - backend/test/room-store.test.ts
+  - backend/test/join-attempt-throttle.test.ts
+  - frontend/src/dev-preview.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Enforced display-name allowed-character constraints in shared backend normalization path used by create/join/reconnect.
+- Added new typed error code: `DISPLAY_NAME_INVALID_CHARACTERS`.
+- Added backend join abuse guard (`JoinAttemptThrottle`) with client-session-key tracking and temporary block window.
+- Integrated join throttle into `/api/rooms/join` flow with stable rate-limit response code `JOIN_RATE_LIMITED` and `Retry-After` header.
+- Added stable request-validation error codes for create/join entry points (`DISPLAY_NAME_TYPE_INVALID`, `ROOM_CODE_TYPE_INVALID`, `REQUEST_BODY_INVALID`, `REQUEST_JSON_INVALID`, `REQUEST_BODY_TOO_LARGE`, `API_ROUTE_NOT_FOUND`).
+- Added client-side display-name format checks on create-room and join-room forms to match backend policy.
+- Flipped only `F-022.passes` from `false` to `true`.
+
+Verification evidence:
+- commands: npm run test --workspace backend
+- key outputs: backend suite passed (`37` tests), including new throttle tests and display-name validation tests
+- commands: npm run test
+- key outputs: shared/backend/frontend test suites all passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: backend API verification (dev server + curl sequence)
+- key outputs:
+  - create invalid name returned `DISPLAY_NAME_INVALID_CHARACTERS`
+  - join invalid displayName type returned `DISPLAY_NAME_TYPE_INVALID`
+  - join invalid name returned `DISPLAY_NAME_INVALID_CHARACTERS`
+  - repeated invalid join attempts escalated to `JOIN_RATE_LIMITED` with deterministic progression
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-022
+- key outputs: OK: only F-022.passes changed from false to true
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/src/join-attempt-throttle.ts
+- backend/test/room-store.test.ts
+- backend/test/join-attempt-throttle.test.ts
+- frontend/src/dev-preview.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-023
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires escalation for baseline/dev server checks.

@@ -41,7 +41,7 @@ test("room store creates room with unique six-digit code and host role", () => {
   assert.equal(roomStore.getRoomCount(), 2);
 });
 
-test("room store rejects empty and overlong display names", () => {
+test("room store rejects empty, overlong, and invalid-character display names", () => {
   const roomStore = createRoomStore({
     nextRoomCode: () => "111111",
     nextHostPlayerId: () => "host-1"
@@ -56,6 +56,12 @@ test("room store rejects empty and overlong display names", () => {
   assert.throws(() => roomStore.createRoom("x".repeat(25)), (error: unknown) => {
     assert.ok(error instanceof RoomCreationError);
     assert.equal(error.code, "DISPLAY_NAME_TOO_LONG");
+    return true;
+  });
+
+  assert.throws(() => roomStore.createRoom("Host<>"), (error: unknown) => {
+    assert.ok(error instanceof RoomCreationError);
+    assert.equal(error.code, "DISPLAY_NAME_INVALID_CHARACTERS");
     return true;
   });
 });
@@ -500,6 +506,12 @@ test("join rejects malformed and unknown room keys with explicit errors", () => 
   });
 
   roomStore.createRoom("Host");
+
+  assert.throws(() => roomStore.joinRoom("Bad<Name", "111111"), (error: unknown) => {
+    assert.ok(error instanceof RoomJoinError);
+    assert.equal(error.code, "DISPLAY_NAME_INVALID_CHARACTERS");
+    return true;
+  });
 
   assert.throws(() => roomStore.joinRoom("P1", "12ab"), (error: unknown) => {
     assert.ok(error instanceof RoomJoinError);

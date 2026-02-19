@@ -13,6 +13,7 @@ const ROOM_CODE_MAX_EXCLUSIVE = 1_000_000;
 const ROOM_CODE_ATTEMPT_LIMIT = 1_000;
 const RECONNECT_TOKEN_ATTEMPT_LIMIT = 64;
 const DISPLAY_NAME_MAX_LENGTH = 24;
+const DISPLAY_NAME_ALLOWED_PATTERN = /^[\p{L}\p{N} ._'-]+$/u;
 const MAX_PLAYERS_PER_ROOM = 9;
 const MIN_PLAYERS_TO_START = 2;
 const MIN_BLIND_VALUE = 1;
@@ -70,11 +71,13 @@ export type HandExpectedAction =
 export type RoomCreationErrorCode =
   | "DISPLAY_NAME_REQUIRED"
   | "DISPLAY_NAME_TOO_LONG"
+  | "DISPLAY_NAME_INVALID_CHARACTERS"
   | "ROOM_CODE_EXHAUSTED";
 
 export type RoomJoinErrorCode =
   | "DISPLAY_NAME_REQUIRED"
   | "DISPLAY_NAME_TOO_LONG"
+  | "DISPLAY_NAME_INVALID_CHARACTERS"
   | "ROOM_CODE_INVALID"
   | "ROOM_NOT_FOUND"
   | "ROOM_FULL"
@@ -149,6 +152,7 @@ export type RoomReconnectErrorCode =
   | "PLAYER_NOT_FOUND"
   | "DISPLAY_NAME_REQUIRED"
   | "DISPLAY_NAME_TOO_LONG"
+  | "DISPLAY_NAME_INVALID_CHARACTERS"
   | "DISPLAY_NAME_MISMATCH";
 
 export class RoomCreationError extends Error {
@@ -529,6 +533,13 @@ function normalizeDisplayName(rawDisplayName: string): string {
     throw new RoomCreationError(
       "DISPLAY_NAME_TOO_LONG",
       `Display name must be ${DISPLAY_NAME_MAX_LENGTH} characters or fewer.`
+    );
+  }
+
+  if (!DISPLAY_NAME_ALLOWED_PATTERN.test(displayName)) {
+    throw new RoomCreationError(
+      "DISPLAY_NAME_INVALID_CHARACTERS",
+      "Display name may only include letters, numbers, spaces, periods, apostrophes, underscores, and hyphens."
     );
   }
 

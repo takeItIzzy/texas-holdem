@@ -512,6 +512,16 @@ ${renderApiBaseScript()}
       return;
     }
 
+    if (displayName.length > 24) {
+      showError("Display name must be 24 characters or fewer.");
+      return;
+    }
+
+    if (!/^[\\p{L}\\p{N} ._'-]+$/u.test(displayName)) {
+      showError("Display name can only use letters, numbers, spaces, periods, apostrophes, underscores, and hyphens.");
+      return;
+    }
+
     if (submitButton instanceof HTMLButtonElement) {
       submitButton.disabled = true;
       submitButton.textContent = "Creating room...";
@@ -635,6 +645,16 @@ ${renderApiBaseScript()}
 
     if (!displayName) {
       showError("Please enter your display name.");
+      return;
+    }
+
+    if (displayName.length > 24) {
+      showError("Display name must be 24 characters or fewer.");
+      return;
+    }
+
+    if (!/^[\\p{L}\\p{N} ._'-]+$/u.test(displayName)) {
+      showError("Display name can only use letters, numbers, spaces, periods, apostrophes, underscores, and hyphens.");
       return;
     }
 
