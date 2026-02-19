@@ -266,6 +266,133 @@ test("performAction short-circuits directly to showdown when no further actions 
   assert.equal(opponent?.holeCards?.length, 2);
 });
 
+test("pot breakdown partitions main and side pots for uneven all-in amounts with per-pot eligibility", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700013",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
+  const p3 = roomStore.joinRoom("P3", created.roomCode);
+
+  const room = roomStore.getRoom(created.roomCode);
+  assert.ok(room);
+  const hostState = room?.state.players.find((player) => player.playerId === created.hostPlayerId);
+  const p1State = room?.state.players.find((player) => player.playerId === p1.joinedPlayerId);
+  const p2State = room?.state.players.find((player) => player.playerId === p2.joinedPlayerId);
+  const p3State = room?.state.players.find((player) => player.playerId === p3.joinedPlayerId);
+
+  assert.ok(hostState && p1State && p2State && p3State);
+  hostState!.chips = 1000;
+  p1State!.chips = 300;
+  p2State!.chips = 700;
+  p3State!.chips = 1000;
+
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(started.street, "preflop");
+  assert.equal(started.pot, 30);
+
+  roomStore.performAction(p3.joinedPlayerId, created.roomCode, { type: "raise", amount: 400 });
+  roomStore.performAction(created.hostPlayerId, created.roomCode, { type: "call" });
+  roomStore.performAction(p1.joinedPlayerId, created.roomCode, { type: "all-in" });
+  roomStore.performAction(p2.joinedPlayerId, created.roomCode, { type: "all-in" });
+  roomStore.performAction(p3.joinedPlayerId, created.roomCode, { type: "call" });
+  roomStore.performAction(created.hostPlayerId, created.roomCode, { type: "call" });
+  roomStore.performAction(p3.joinedPlayerId, created.roomCode, { type: "all-in" });
+  const hostFlopCall = roomStore.performAction(created.hostPlayerId, created.roomCode, { type: "call" });
+
+  assert.equal(hostFlopCall.street, "showdown");
+  assert.equal(hostFlopCall.pot, 3000);
+  assert.deepEqual(hostFlopCall.totalContributionByPlayerId, {
+    [created.hostPlayerId]: 1000,
+    [p1.joinedPlayerId]: 300,
+    [p2.joinedPlayerId]: 700,
+    [p3.joinedPlayerId]: 1000
+  });
+  assert.equal(hostFlopCall.pots.length, 3);
+  assert.deepEqual(hostFlopCall.pots[0], {
+    potIndex: 0,
+    kind: "main",
+    amount: 1200,
+    contributionCap: 300,
+    contributorPlayerIds: [
+      created.hostPlayerId,
+      p1.joinedPlayerId,
+      p2.joinedPlayerId,
+      p3.joinedPlayerId
+    ],
+    eligiblePlayerIds: [
+      created.hostPlayerId,
+      p1.joinedPlayerId,
+      p2.joinedPlayerId,
+      p3.joinedPlayerId
+    ]
+  });
+  assert.deepEqual(hostFlopCall.pots[1], {
+    potIndex: 1,
+    kind: "side",
+    amount: 1200,
+    contributionCap: 700,
+    contributorPlayerIds: [created.hostPlayerId, p2.joinedPlayerId, p3.joinedPlayerId],
+    eligiblePlayerIds: [created.hostPlayerId, p2.joinedPlayerId, p3.joinedPlayerId]
+  });
+  assert.deepEqual(hostFlopCall.pots[2], {
+    potIndex: 2,
+    kind: "side",
+    amount: 600,
+    contributionCap: 1000,
+    contributorPlayerIds: [created.hostPlayerId, p3.joinedPlayerId],
+    eligiblePlayerIds: [created.hostPlayerId, p3.joinedPlayerId]
+  });
+  assert.equal(
+    hostFlopCall.pots.reduce((sum, pot) => sum + pot.amount, 0),
+    hostFlopCall.pot
+  );
+});
+
+test("folded contributors stay in pot accounting but are removed from eligibility", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700014",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
+
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(started.actingPlayerId, created.hostPlayerId);
+
+  roomStore.performAction(created.hostPlayerId, created.roomCode, { type: "raise", amount: 60 });
+  const p1Fold = roomStore.performAction(p1.joinedPlayerId, created.roomCode, { type: "fold" });
+  const p2Call = roomStore.performAction(p2.joinedPlayerId, created.roomCode, { type: "call" });
+
+  assert.equal(p1Fold.street, "preflop");
+  assert.equal(p2Call.street, "flop");
+  assert.equal(p2Call.pot, 130);
+  assert.equal(p2Call.pots.length, 2);
+  assert.equal(p2Call.pots[0]?.amount, 30);
+  assert.equal(p2Call.pots[1]?.amount, 100);
+  assert.deepEqual(p2Call.pots[0]?.contributorPlayerIds, [
+    created.hostPlayerId,
+    p1.joinedPlayerId,
+    p2.joinedPlayerId
+  ]);
+  assert.deepEqual(p2Call.pots[0]?.eligiblePlayerIds, [created.hostPlayerId, p2.joinedPlayerId]);
+  assert.deepEqual(p2Call.pots[1]?.contributorPlayerIds, [created.hostPlayerId, p2.joinedPlayerId]);
+  assert.deepEqual(p2Call.pots[1]?.eligiblePlayerIds, [created.hostPlayerId, p2.joinedPlayerId]);
+});
+
 test("join rejects malformed and unknown room keys with explicit errors", () => {
   const roomStore = createRoomStore({
     nextRoomCode: () => "111111",

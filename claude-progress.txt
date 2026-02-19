@@ -699,3 +699,65 @@ Next candidate features:
 
 Open risks/blockers:
 - Showdown currently exposes cards and street control but does not yet perform winner/side-pot settlement; this remains in later payout-resolution features.
+
+# Session 2026-02-20 01:34 CST
+Goal:
+- Implement F-012 main/side pot computation with per-pot eligibility tracking and consistent pot accounting for showdown workflows.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 2ef598cd3005f84b99d2fdea887045d50930418e
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/test/room-store.test.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added explicit pot breakdown model in room snapshots (`pots`) with deterministic ordering:
+  - `potIndex`, `kind` (`main`/`side`), `amount`, `contributionCap`, `contributorPlayerIds`, `eligiblePlayerIds`.
+- Added cumulative per-hand contribution tracking (`totalContributionByPlayerId`) independent of per-street bet tracking.
+- Added deterministic side-pot partition algorithm over cumulative contributions that:
+  - partitions contributions by ascending contribution caps,
+  - computes one main pot plus ordered side pots,
+  - tracks contributors for accounting and non-folded eligibles for settlement.
+- Integrated pot recomputation into hand lifecycle:
+  - after hand initialization (blind postings),
+  - after every player action (including fold eligibility updates),
+  - after manual phase advancement to keep snapshots consistent.
+- Kept per-street betting reset behavior from F-011 while preserving cumulative accounting for side-pot correctness.
+- Extended roster snapshots to include `totalContributionByPlayerId` and `pots` for downstream showdown settlement use.
+- Added integration tests for:
+  - uneven all-in contribution tiers (300/700/1000) producing 1 main + 2 side pots with exact eligibility sets and total consistency,
+  - folded contributor inclusion in accounting but exclusion from eligibility.
+- Flipped only F-012.passes from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend tests passed; backend now includes F-012 pot-partition and folded-eligibility tests
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: API e2e on backend `127.0.0.1:4174` (scenario A: raise/fold/call eligibility; scenario B: all-in plus folded blinds layered pots)
+- key outputs: scenario A produced `pot=130` with two layers (`30` main, `100` side) where folded contributor remained in `contributorPlayerIds` but was removed from `eligiblePlayerIds`; scenario B produced showdown `pot=2030` with ordered layers `[40,30,1960]`, deterministic contributor/eligible sets, and `sum(pots.amount) == pot`
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-012
+- key outputs: OK: only F-012.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/test/room-store.test.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-013
+
+Open risks/blockers:
+- Public API still uses uniform starting stacks, so uneven all-in tiers are validated at integration-test level via controlled state setup; the runtime pot-partition logic itself is exercised by API e2e with layered pots and eligibility tracking.

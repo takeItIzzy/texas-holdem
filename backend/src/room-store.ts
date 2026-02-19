@@ -183,6 +183,15 @@ export interface RoomRosterPlayer {
   isConnected: boolean;
 }
 
+export interface PotBreakdown {
+  potIndex: number;
+  kind: "main" | "side";
+  amount: number;
+  contributionCap: number;
+  contributorPlayerIds: string[];
+  eligiblePlayerIds: string[];
+}
+
 export interface RoomRosterSnapshot {
   roomCode: string;
   roomStatus: RoomStatus;
@@ -201,7 +210,9 @@ export interface RoomRosterSnapshot {
   bigBlindAmountPosted: number;
   minimumRaiseAmount: number;
   currentBetByPlayerId: Record<string, number>;
+  totalContributionByPlayerId: Record<string, number>;
   pendingActionPlayerIds: string[];
+  pots: PotBreakdown[];
   expectedNextActions: HandExpectedAction[];
   playerCount: number;
   players: RoomRosterPlayer[];
@@ -240,7 +251,9 @@ interface HandRuntime {
   lockedBlindConfig: BlindConfig;
   minimumRaiseAmount: number;
   currentBetByPlayerId: Map<string, number>;
+  totalContributionByPlayerId: Map<string, number>;
   pendingActionPlayerIds: Set<string>;
+  pots: PotBreakdown[];
 }
 
 export interface RoomRecord {
@@ -527,15 +540,30 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
   function buildRosterSnapshot(room: RoomRecord): RoomRosterSnapshot {
     const runtime = room.handRuntime;
     const currentBetByPlayerId: Record<string, number> = {};
+    const totalContributionByPlayerId: Record<string, number> = {};
     const pendingActionPlayerIds: string[] = [];
+    const pots: PotBreakdown[] = [];
     if (runtime) {
       for (const [playerId, amount] of runtime.currentBetByPlayerId.entries()) {
         currentBetByPlayerId[playerId] = amount;
+      }
+      for (const [playerId, amount] of runtime.totalContributionByPlayerId.entries()) {
+        totalContributionByPlayerId[playerId] = amount;
       }
       for (const player of room.state.players.slice().sort((left, right) => left.seatIndex - right.seatIndex)) {
         if (runtime.pendingActionPlayerIds.has(player.playerId)) {
           pendingActionPlayerIds.push(player.playerId);
         }
+      }
+      for (const pot of runtime.pots) {
+        pots.push({
+          potIndex: pot.potIndex,
+          kind: pot.kind,
+          amount: pot.amount,
+          contributionCap: pot.contributionCap,
+          contributorPlayerIds: [...pot.contributorPlayerIds],
+          eligiblePlayerIds: [...pot.eligiblePlayerIds]
+        });
       }
     }
 
@@ -557,7 +585,9 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       bigBlindAmountPosted: runtime?.bigBlindAmountPosted ?? 0,
       minimumRaiseAmount: runtime?.minimumRaiseAmount ?? 0,
       currentBetByPlayerId,
+      totalContributionByPlayerId,
       pendingActionPlayerIds,
+      pots,
       expectedNextActions: getExpectedNextActions(room.state.street, room.status),
       playerCount: room.state.players.filter((player) => player.isConnected).length,
       players: room.state.players.map((player) => ({
@@ -780,10 +810,12 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     const deck = createShuffledDeck();
     const holeCardsByPlayerId = new Map<string, CardCode[]>();
     const currentBetByPlayerId = new Map<string, number>();
+    const totalContributionByPlayerId = new Map<string, number>();
 
     for (const player of connected) {
       holeCardsByPlayerId.set(player.playerId, []);
       currentBetByPlayerId.set(player.playerId, 0);
+      totalContributionByPlayerId.set(player.playerId, 0);
     }
 
     for (let dealRound = 0; dealRound < PRIVATE_CARDS_PER_PLAYER; dealRound += 1) {
@@ -807,11 +839,15 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       lockedBlindConfig: copyBlindConfig(params.lockedBlindConfig),
       minimumRaiseAmount: params.lockedBlindConfig.bigBlind,
       currentBetByPlayerId,
-      pendingActionPlayerIds: new Set<string>()
+      totalContributionByPlayerId,
+      pendingActionPlayerIds: new Set<string>(),
+      pots: []
     };
 
     currentBetByPlayerId.set(params.smallBlindPlayerId, params.smallBlindAmountPosted);
     currentBetByPlayerId.set(params.bigBlindPlayerId, params.bigBlindAmountPosted);
+    totalContributionByPlayerId.set(params.smallBlindPlayerId, params.smallBlindAmountPosted);
+    totalContributionByPlayerId.set(params.bigBlindPlayerId, params.bigBlindAmountPosted);
   }
 
   function requireHandRuntime(room: RoomRecord): HandRuntime {
@@ -926,6 +962,61 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     for (const [playerId] of runtime.currentBetByPlayerId.entries()) {
       runtime.currentBetByPlayerId.set(playerId, 0);
     }
+  }
+
+  function recomputePotBreakdown(room: RoomRecord, runtime: HandRuntime): void {
+    const contributionEntries = room.state.players
+      .map((player) => ({
+        player,
+        contribution: runtime.totalContributionByPlayerId.get(player.playerId) ?? 0
+      }))
+      .filter((entry) => entry.contribution > 0)
+      .sort((left, right) => {
+        if (left.contribution !== right.contribution) {
+          return left.contribution - right.contribution;
+        }
+        return left.player.seatIndex - right.player.seatIndex;
+      });
+
+    if (contributionEntries.length === 0) {
+      runtime.pots = [];
+      return;
+    }
+
+    let previousLevel = 0;
+    const pots: PotBreakdown[] = [];
+    const distinctLevels = [...new Set(contributionEntries.map((entry) => entry.contribution))];
+
+    for (const level of distinctLevels) {
+      const increment = level - previousLevel;
+      if (increment <= 0) {
+        continue;
+      }
+
+      const participants = contributionEntries
+        .filter((entry) => entry.contribution >= level)
+        .map((entry) => entry.player)
+        .sort((left, right) => left.seatIndex - right.seatIndex);
+
+      const contributorPlayerIds = participants.map((player) => player.playerId);
+      const eligiblePlayerIds = participants
+        .filter((player) => !player.hasFolded)
+        .map((player) => player.playerId);
+      const amount = increment * participants.length;
+
+      pots.push({
+        potIndex: pots.length,
+        kind: pots.length === 0 ? "main" : "side",
+        amount,
+        contributionCap: level,
+        contributorPlayerIds,
+        eligiblePlayerIds
+      });
+
+      previousLevel = level;
+    }
+
+    runtime.pots = pots;
   }
 
   function revealCardsForStreet(room: RoomRecord, street: HandStreet): void {
@@ -1135,6 +1226,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     const runtime = requireHandRuntime(room);
     setPendingActionPlayersForRound(room, runtime, room.state.actingPlayerId);
     prunePendingActionPlayers(room, runtime);
+    recomputePotBreakdown(room, runtime);
 
     const roster = buildRosterSnapshot(room);
 
@@ -1203,6 +1295,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         actor.chips -= amountCommitted;
         totalContribution = actorContribution + amountCommitted;
         runtime.currentBetByPlayerId.set(actorPlayerId, totalContribution);
+        const previousTotal = runtime.totalContributionByPlayerId.get(actorPlayerId) ?? 0;
+        runtime.totalContributionByPlayerId.set(actorPlayerId, previousTotal + amountCommitted);
         room.state.pot += amountCommitted;
         if (actor.chips === 0) {
           actor.isAllIn = true;
@@ -1241,6 +1335,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         actor.chips -= amountCommitted;
         totalContribution = target;
         runtime.currentBetByPlayerId.set(actorPlayerId, totalContribution);
+        const previousTotal = runtime.totalContributionByPlayerId.get(actorPlayerId) ?? 0;
+        runtime.totalContributionByPlayerId.set(actorPlayerId, previousTotal + amountCommitted);
         room.state.pot += amountCommitted;
         const previousHighest = room.state.highestBet;
         room.state.highestBet = totalContribution;
@@ -1285,6 +1381,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         actor.chips -= amountCommitted;
         totalContribution = target;
         runtime.currentBetByPlayerId.set(actorPlayerId, totalContribution);
+        const previousTotal = runtime.totalContributionByPlayerId.get(actorPlayerId) ?? 0;
+        runtime.totalContributionByPlayerId.set(actorPlayerId, previousTotal + amountCommitted);
         room.state.pot += amountCommitted;
         room.state.highestBet = totalContribution;
         increasedHighestBet = true;
@@ -1305,6 +1403,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         actor.isAllIn = true;
         totalContribution = actorContribution + amountCommitted;
         runtime.currentBetByPlayerId.set(actorPlayerId, totalContribution);
+        const previousTotal = runtime.totalContributionByPlayerId.get(actorPlayerId) ?? 0;
+        runtime.totalContributionByPlayerId.set(actorPlayerId, previousTotal + amountCommitted);
         room.state.pot += amountCommitted;
         if (totalContribution > previousHighest) {
           const raiseAmount = totalContribution - previousHighest;
@@ -1332,6 +1432,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     if (room.state.street === streetBeforeResolution) {
       room.state.actingPlayerId = selectNextPendingActionPlayer(room, runtime, actor.seatIndex);
     }
+    recomputePotBreakdown(room, runtime);
 
     const roster = buildRosterSnapshot(room);
 
@@ -1417,6 +1518,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       }
     }
 
+    recomputePotBreakdown(room, runtime);
     const roster = buildRosterSnapshot(room);
 
     return {

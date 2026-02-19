@@ -282,7 +282,7 @@
       "tool": "node-test",
       "status": "not-run"
     },
-    "passes": false,
+    "passes": true,
     "dependencies": [
       "F-011"
     ]
