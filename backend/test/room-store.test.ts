@@ -711,6 +711,11 @@ test("advance hand phase follows deterministic order and publishes next expected
   assert.equal(showdown.actingPlayerId, null);
   assert.deepEqual(showdown.expectedNextActions, ["resolve_showdown", "complete_hand"]);
 
+  const resolved = roomStore.resolveShowdown(created.hostPlayerId, created.roomCode);
+  assert.equal(resolved.street, "showdown");
+  assert.ok(resolved.showdownSummary);
+  assert.equal(resolved.showdownSummary?.potResults.length, resolved.pots.length);
+
   const complete = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "showdown");
   assert.equal(complete.previousStreet, "showdown");
   assert.equal(complete.street, "complete");
@@ -824,6 +829,15 @@ test("advance hand phase rejects duplicate and out-of-order transitions", () => 
   roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "flop");
   roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "turn");
   roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river");
+  assert.throws(
+    () => roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "showdown"),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomHandStateError);
+      assert.equal(error.code, "HAND_PHASE_OUT_OF_ORDER");
+      return true;
+    }
+  );
+  roomStore.resolveShowdown(created.hostPlayerId, created.roomCode);
   roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "showdown");
 
   assert.throws(
@@ -834,6 +848,148 @@ test("advance hand phase rejects duplicate and out-of-order transitions", () => 
       return true;
     }
   );
+});
+
+test("resolveShowdown ranks eligible players and distributes each pot with winning labels", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700015",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "flop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "turn");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river");
+
+  const room = roomStore.getRoom(created.roomCode);
+  assert.ok(room?.handRuntime);
+  room!.state.street = "showdown";
+  room!.state.communityCards = ["Ah", "Kh", "Qh", "Jh", "2c"];
+  room!.handRuntime!.holeCardsByPlayerId.set(created.hostPlayerId, ["Th", "9d"]);
+  room!.handRuntime!.holeCardsByPlayerId.set(p1.joinedPlayerId, ["Ac", "Ad"]);
+  room!.handRuntime!.holeCardsByPlayerId.set(p2.joinedPlayerId, ["Tc", "9c"]);
+  room!.handRuntime!.pots = [
+    {
+      potIndex: 0,
+      kind: "main",
+      amount: 300,
+      contributionCap: 100,
+      contributorPlayerIds: [created.hostPlayerId, p1.joinedPlayerId, p2.joinedPlayerId],
+      eligiblePlayerIds: [created.hostPlayerId, p1.joinedPlayerId, p2.joinedPlayerId]
+    },
+    {
+      potIndex: 1,
+      kind: "side",
+      amount: 200,
+      contributionCap: 200,
+      contributorPlayerIds: [created.hostPlayerId, p1.joinedPlayerId],
+      eligiblePlayerIds: [created.hostPlayerId, p1.joinedPlayerId]
+    }
+  ];
+
+  const resolved = roomStore.resolveShowdown(created.hostPlayerId, created.roomCode);
+  assert.ok(resolved.showdownSummary);
+  assert.equal(resolved.showdownSummary?.potResults.length, 2);
+  assert.deepEqual(resolved.showdownSummary?.potResults[0], {
+    potIndex: 0,
+    kind: "main",
+    amount: 300,
+    eligiblePlayerIds: [created.hostPlayerId, p1.joinedPlayerId, p2.joinedPlayerId],
+    winnerPlayerIds: [created.hostPlayerId],
+    winnerHandLabel: "Straight Flush",
+    payoutByPlayerId: { [created.hostPlayerId]: 300 }
+  });
+  assert.deepEqual(resolved.showdownSummary?.potResults[1], {
+    potIndex: 1,
+    kind: "side",
+    amount: 200,
+    eligiblePlayerIds: [created.hostPlayerId, p1.joinedPlayerId],
+    winnerPlayerIds: [created.hostPlayerId],
+    winnerHandLabel: "Straight Flush",
+    payoutByPlayerId: { [created.hostPlayerId]: 200 }
+  });
+  assert.deepEqual(resolved.showdownSummary?.totalPayoutByPlayerId, {
+    [created.hostPlayerId]: 500
+  });
+
+  const hostResult = resolved.showdownSummary?.playerResults.find(
+    (player) => player.playerId === created.hostPlayerId
+  );
+  const p1Result = resolved.showdownSummary?.playerResults.find((player) => player.playerId === p1.joinedPlayerId);
+  const p2Result = resolved.showdownSummary?.playerResults.find((player) => player.playerId === p2.joinedPlayerId);
+  assert.equal(hostResult?.bestHandLabel, "Straight Flush");
+  assert.equal(p1Result?.bestHandLabel, "Three of a Kind");
+  assert.equal(p2Result?.bestHandLabel, "Straight");
+
+  assert.throws(
+    () => roomStore.resolveShowdown(p1.joinedPlayerId, created.roomCode),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomHandStateError);
+      assert.equal(error.code, "HOST_ONLY_ACTION");
+      return true;
+    }
+  );
+});
+
+test("resolveShowdown splits tied pots deterministically by seat order", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700016",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1"
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "flop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "turn");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river");
+
+  const room = roomStore.getRoom(created.roomCode);
+  assert.ok(room?.handRuntime);
+  room!.state.street = "showdown";
+  room!.state.communityCards = ["Ah", "Kd", "Qc", "Js", "2d"];
+  room!.handRuntime!.holeCardsByPlayerId.set(created.hostPlayerId, ["Tc", "3c"]);
+  room!.handRuntime!.holeCardsByPlayerId.set(joined.joinedPlayerId, ["Td", "4d"]);
+  room!.handRuntime!.pots = [
+    {
+      potIndex: 0,
+      kind: "main",
+      amount: 101,
+      contributionCap: 50,
+      contributorPlayerIds: [created.hostPlayerId, joined.joinedPlayerId],
+      eligiblePlayerIds: [created.hostPlayerId, joined.joinedPlayerId]
+    }
+  ];
+
+  const resolved = roomStore.resolveShowdown(created.hostPlayerId, created.roomCode);
+  assert.ok(resolved.showdownSummary);
+  assert.equal(resolved.showdownSummary?.potResults.length, 1);
+  assert.deepEqual(resolved.showdownSummary?.potResults[0], {
+    potIndex: 0,
+    kind: "main",
+    amount: 101,
+    eligiblePlayerIds: [created.hostPlayerId, joined.joinedPlayerId],
+    winnerPlayerIds: [created.hostPlayerId, joined.joinedPlayerId],
+    winnerHandLabel: "Straight",
+    payoutByPlayerId: {
+      [created.hostPlayerId]: 51,
+      [joined.joinedPlayerId]: 50
+    }
+  });
+  assert.deepEqual(resolved.showdownSummary?.totalPayoutByPlayerId, {
+    [created.hostPlayerId]: 51,
+    [joined.joinedPlayerId]: 50
+  });
 });
 
 test("host can dissolve room and disconnect remaining players", () => {

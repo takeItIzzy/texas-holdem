@@ -47,7 +47,7 @@ function sendSseEvent(res: ServerResponse, eventName: string, payload: Record<st
 
 function publishRosterEvent(params: {
   roomCode: string;
-  eventType: "sync" | "join" | "leave" | "start" | "phase" | "action";
+  eventType: "sync" | "join" | "leave" | "start" | "phase" | "action" | "showdown";
   changedPlayerId?: string;
   changedDisplayName?: string;
 }): void {
@@ -309,6 +309,7 @@ const server = createServer(async (req, res) => {
         "/api/rooms/start",
         "/api/rooms/action",
         "/api/rooms/advance-phase",
+        "/api/rooms/resolve-showdown",
         "/api/rooms/dissolve"
       ].includes(url.pathname)
     ) {
@@ -517,6 +518,33 @@ const server = createServer(async (req, res) => {
             eventType: "phase",
             changedPlayerId: result.advancedByPlayerId,
             changedDisplayName: result.advancedByDisplayName
+          });
+          return;
+        }
+
+        if (url.pathname === "/api/rooms/resolve-showdown") {
+          const { actorPlayerId, roomCode } = body as {
+            actorPlayerId?: unknown;
+            roomCode?: unknown;
+          };
+
+          if (typeof actorPlayerId !== "string") {
+            sendJson(res, 400, { error: "actorPlayerId must be a string." }, true);
+            return;
+          }
+
+          if (typeof roomCode !== "string") {
+            sendJson(res, 400, { error: "roomCode must be a string." }, true);
+            return;
+          }
+
+          const result = roomStore.resolveShowdown(actorPlayerId, roomCode);
+          sendJson(res, 200, result, true);
+          publishRosterEvent({
+            roomCode: result.roomCode,
+            eventType: "showdown",
+            changedPlayerId: result.resolvedByPlayerId,
+            changedDisplayName: result.resolvedByDisplayName
           });
           return;
         }

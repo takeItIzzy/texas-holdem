@@ -761,3 +761,68 @@ Next candidate features:
 
 Open risks/blockers:
 - Public API still uses uniform starting stacks, so uneven all-in tiers are validated at integration-test level via controlled state setup; the runtime pot-partition logic itself is exercised by API e2e with layered pots and eligibility tracking.
+
+# Session 2026-02-20 01:50 CST
+Goal:
+- Implement F-013 showdown ranking and per-pot winner distribution (including ties) with published winning-hand labels.
+
+Current baseline check:
+- init.sh: pass
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 9acd11e680a401b6c5746540f137a479742dfe71
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - feature_list.json
+  - claude-progress.txt
+
+Work completed:
+- Added showdown result model to room snapshots (`showdownSummary`) including:
+  - per-player best-hand label and best-five cards,
+  - per-pot winners, winning-hand label, and payout map,
+  - total payout map across all pots.
+- Added host-only `resolveShowdown(actorPlayerId, roomCode)` in room store.
+- Added full five-card hand evaluator over seven cards (best-of-seven) with deterministic ranking and tie comparison across categories:
+  - Straight Flush, Four of a Kind, Full House, Flush, Straight, Three of a Kind, Two Pair, One Pair, High Card.
+- Implemented deterministic tied-pot split logic:
+  - equal chip share for tied winners,
+  - remainder chips distributed by deterministic seat order.
+- Integrated showdown lifecycle guard:
+  - `advanceHandPhase(..., expectedCurrentStreet="showdown")` now rejects completion until showdown is resolved.
+- Added `POST /api/rooms/resolve-showdown` endpoint and SSE `showdown` roster event publishing.
+- Extended integration tests for:
+  - per-pot winner ranking and label publication,
+  - deterministic tied-pot split remainder behavior,
+  - phase-order guard requiring resolve before complete.
+- Flipped only F-013.passes from false to true.
+
+Verification evidence:
+- commands: npm run test
+- key outputs: shared/backend/frontend tests passed; backend includes new F-013 showdown ranking/tie-split tests
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+- commands: API e2e on backend `127.0.0.1:4174` (heads-up all-in to showdown -> resolve guard checks -> host resolve -> complete)
+- key outputs: pre-resolve complete rejected with `409/HAND_PHASE_OUT_OF_ORDER`; non-host resolve rejected with `403/HOST_ONLY_ACTION`; host resolve returned showdown summary with winning hand labels and payout totals matching pot amount; post-resolve complete transitioned street to `complete`
+- commands: bash init.sh
+- key outputs: stub server listening on http://0.0.0.0:4173; baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-013
+- key outputs: OK: only F-013.passes changed from false to true
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- feature_list.json
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- F-014
+
+Open risks/blockers:
+- Runtime environment could not install `pokersolver` package; F-013 uses an in-repo deterministic evaluator that covers required ranking categories and tie-break behavior. If dependency installation becomes available later, evaluator can be swapped to `pokersolver` while preserving current API/summary contracts.

@@ -26,6 +26,43 @@ const STANDARD_DECK = CARD_SUITS.flatMap((suit) =>
 
 type HandStreet = (typeof HAND_STREET_SEQUENCE)[number];
 type CardCode = (typeof STANDARD_DECK)[number];
+type CardSuit = (typeof CARD_SUITS)[number];
+
+interface ParsedCard {
+  code: CardCode;
+  rank: number;
+  suit: CardSuit;
+}
+
+interface EvaluatedHand {
+  category: number;
+  tiebreak: number[];
+  label: string;
+  bestFiveCards: CardCode[];
+}
+
+const RANK_VALUE_BY_CODE: Record<string, number> = {
+  "2": 2,
+  "3": 3,
+  "4": 4,
+  "5": 5,
+  "6": 6,
+  "7": 7,
+  "8": 8,
+  "9": 9,
+  T: 10,
+  J: 11,
+  Q: 12,
+  K: 13,
+  A: 14
+};
+
+const SUIT_ORDER: Record<CardSuit, number> = {
+  c: 0,
+  d: 1,
+  h: 2,
+  s: 3
+};
 
 export type RoomStatus = "waiting" | "in-hand" | "dissolved";
 
@@ -192,6 +229,32 @@ export interface PotBreakdown {
   eligiblePlayerIds: string[];
 }
 
+export interface ShowdownPlayerResult {
+  playerId: string;
+  displayName: string;
+  seatIndex: number;
+  bestHandLabel: string | null;
+  bestFiveCards: CardCode[] | null;
+}
+
+export interface ShowdownPotResult {
+  potIndex: number;
+  kind: "main" | "side";
+  amount: number;
+  eligiblePlayerIds: string[];
+  winnerPlayerIds: string[];
+  winnerHandLabel: string | null;
+  payoutByPlayerId: Record<string, number>;
+}
+
+export interface ShowdownSummary {
+  resolvedAtStreet: "showdown";
+  communityCards: CardCode[];
+  playerResults: ShowdownPlayerResult[];
+  potResults: ShowdownPotResult[];
+  totalPayoutByPlayerId: Record<string, number>;
+}
+
 export interface RoomRosterSnapshot {
   roomCode: string;
   roomStatus: RoomStatus;
@@ -213,6 +276,7 @@ export interface RoomRosterSnapshot {
   totalContributionByPlayerId: Record<string, number>;
   pendingActionPlayerIds: string[];
   pots: PotBreakdown[];
+  showdownSummary: ShowdownSummary | null;
   expectedNextActions: HandExpectedAction[];
   playerCount: number;
   players: RoomRosterPlayer[];
@@ -254,6 +318,7 @@ interface HandRuntime {
   totalContributionByPlayerId: Map<string, number>;
   pendingActionPlayerIds: Set<string>;
   pots: PotBreakdown[];
+  showdownSummary: ShowdownSummary | null;
 }
 
 export interface RoomRecord {
@@ -302,6 +367,11 @@ export interface AdvanceHandPhaseResult extends RoomRosterSnapshot {
   previousStreet: HandStreet;
 }
 
+export interface ResolveShowdownResult extends RoomRosterSnapshot {
+  resolvedByPlayerId: string;
+  resolvedByDisplayName: string;
+}
+
 export interface PerformActionResult extends RoomRosterSnapshot {
   actedByPlayerId: string;
   actedByDisplayName: string;
@@ -338,6 +408,7 @@ export interface RoomStore {
     roomCode: string,
     expectedCurrentStreet: string
   ): AdvanceHandPhaseResult;
+  resolveShowdown(actorPlayerId: string, roomCode: string): ResolveShowdownResult;
   getPlayerHandView(actorPlayerId: string, roomCode: string): PlayerHandViewSnapshot;
   dissolveRoom(actorPlayerId: string, roomCode: string): DissolveRoomResult;
   getRoster(roomCode: string): RoomRosterSnapshot;
@@ -529,6 +600,241 @@ function getExpectedNextActions(street: Street, roomStatus: RoomStatus): HandExp
   }
 }
 
+function parseCardCode(card: CardCode): ParsedCard {
+  const rankCode = card[0];
+  const suitCode = card[1] as CardSuit;
+  const rank = RANK_VALUE_BY_CODE[rankCode];
+
+  if (!rank || !CARD_SUITS.includes(suitCode)) {
+    throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", `Invalid card code ${card}.`);
+  }
+
+  return {
+    code: card,
+    rank,
+    suit: suitCode
+  };
+}
+
+function sortCardsForDisplay(cards: ParsedCard[]): CardCode[] {
+  return cards
+    .slice()
+    .sort((left, right) => {
+      if (left.rank !== right.rank) {
+        return right.rank - left.rank;
+      }
+      return SUIT_ORDER[right.suit] - SUIT_ORDER[left.suit];
+    })
+    .map((card) => card.code);
+}
+
+function detectStraightHigh(uniqueRanksDesc: number[]): number | null {
+  const rankSet = new Set(uniqueRanksDesc);
+  for (let high = 14; high >= 5; high -= 1) {
+    if (
+      rankSet.has(high) &&
+      rankSet.has(high - 1) &&
+      rankSet.has(high - 2) &&
+      rankSet.has(high - 3) &&
+      rankSet.has(high - 4)
+    ) {
+      return high;
+    }
+  }
+
+  if (rankSet.has(14) && rankSet.has(5) && rankSet.has(4) && rankSet.has(3) && rankSet.has(2)) {
+    return 5;
+  }
+
+  return null;
+}
+
+function compareNumberVectors(left: number[], right: number[]): number {
+  const maxLength = Math.max(left.length, right.length);
+  for (let index = 0; index < maxLength; index += 1) {
+    const leftValue = left[index] ?? 0;
+    const rightValue = right[index] ?? 0;
+    if (leftValue !== rightValue) {
+      return leftValue > rightValue ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
+function compareEvaluatedHands(left: EvaluatedHand, right: EvaluatedHand): number {
+  if (left.category !== right.category) {
+    return left.category > right.category ? 1 : -1;
+  }
+
+  return compareNumberVectors(left.tiebreak, right.tiebreak);
+}
+
+function evaluateFiveCardHand(cards: ParsedCard[]): Omit<EvaluatedHand, "bestFiveCards"> {
+  const sortedCards = cards.slice().sort((left, right) => {
+    if (left.rank !== right.rank) {
+      return right.rank - left.rank;
+    }
+    return SUIT_ORDER[right.suit] - SUIT_ORDER[left.suit];
+  });
+
+  const rankCounts = new Map<number, number>();
+  for (const card of sortedCards) {
+    rankCounts.set(card.rank, (rankCounts.get(card.rank) ?? 0) + 1);
+  }
+
+  const countsByRank = [...rankCounts.entries()].sort((left, right) => {
+    if (left[1] !== right[1]) {
+      return right[1] - left[1];
+    }
+    return right[0] - left[0];
+  });
+  const uniqueRanksDesc = [...new Set(sortedCards.map((card) => card.rank))];
+  const isFlush = sortedCards.every((card) => card.suit === sortedCards[0]?.suit);
+  const straightHigh = detectStraightHigh(uniqueRanksDesc);
+
+  if (isFlush && straightHigh !== null) {
+    return {
+      category: 8,
+      tiebreak: [straightHigh],
+      label: "Straight Flush"
+    };
+  }
+
+  if ((countsByRank[0]?.[1] ?? 0) === 4) {
+    const quadRank = countsByRank[0]![0];
+    const kicker = countsByRank.find((entry) => entry[1] === 1)?.[0] ?? 0;
+    return {
+      category: 7,
+      tiebreak: [quadRank, kicker],
+      label: "Four of a Kind"
+    };
+  }
+
+  const tripleRanks = countsByRank.filter((entry) => entry[1] === 3).map((entry) => entry[0]);
+  const pairRanks = countsByRank.filter((entry) => entry[1] === 2).map((entry) => entry[0]);
+  if (tripleRanks.length > 0 && (pairRanks.length > 0 || tripleRanks.length > 1)) {
+    const topTriple = tripleRanks[0] ?? 0;
+    const topPair = pairRanks[0] ?? tripleRanks[1] ?? 0;
+    return {
+      category: 6,
+      tiebreak: [topTriple, topPair],
+      label: "Full House"
+    };
+  }
+
+  if (isFlush) {
+    return {
+      category: 5,
+      tiebreak: sortedCards.map((card) => card.rank),
+      label: "Flush"
+    };
+  }
+
+  if (straightHigh !== null) {
+    return {
+      category: 4,
+      tiebreak: [straightHigh],
+      label: "Straight"
+    };
+  }
+
+  if (tripleRanks.length > 0) {
+    const topTriple = tripleRanks[0] ?? 0;
+    const kickers = countsByRank
+      .filter((entry) => entry[1] === 1)
+      .map((entry) => entry[0])
+      .sort((left, right) => right - left)
+      .slice(0, 2);
+    return {
+      category: 3,
+      tiebreak: [topTriple, ...kickers],
+      label: "Three of a Kind"
+    };
+  }
+
+  if (pairRanks.length >= 2) {
+    const highPair = pairRanks[0] ?? 0;
+    const lowPair = pairRanks[1] ?? 0;
+    const kicker = countsByRank.find((entry) => entry[1] === 1)?.[0] ?? 0;
+    return {
+      category: 2,
+      tiebreak: [highPair, lowPair, kicker],
+      label: "Two Pair"
+    };
+  }
+
+  if (pairRanks.length === 1) {
+    const pairRank = pairRanks[0] ?? 0;
+    const kickers = countsByRank
+      .filter((entry) => entry[1] === 1)
+      .map((entry) => entry[0])
+      .sort((left, right) => right - left)
+      .slice(0, 3);
+    return {
+      category: 1,
+      tiebreak: [pairRank, ...kickers],
+      label: "One Pair"
+    };
+  }
+
+  return {
+    category: 0,
+    tiebreak: sortedCards.map((card) => card.rank),
+    label: "High Card"
+  };
+}
+
+function evaluateBestHandFromCards(cards: CardCode[]): EvaluatedHand {
+  if (cards.length < 5) {
+    throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", "Need at least five cards to evaluate showdown.");
+  }
+
+  const parsedCards = cards.map((card) => parseCardCode(card));
+  let best: EvaluatedHand | null = null;
+  let bestKey = "";
+
+  for (let first = 0; first < parsedCards.length - 4; first += 1) {
+    for (let second = first + 1; second < parsedCards.length - 3; second += 1) {
+      for (let third = second + 1; third < parsedCards.length - 2; third += 1) {
+        for (let fourth = third + 1; fourth < parsedCards.length - 1; fourth += 1) {
+          for (let fifth = fourth + 1; fifth < parsedCards.length; fifth += 1) {
+            const handCards = [
+              parsedCards[first]!,
+              parsedCards[second]!,
+              parsedCards[third]!,
+              parsedCards[fourth]!,
+              parsedCards[fifth]!
+            ];
+            const evaluated = evaluateFiveCardHand(handCards);
+            const current: EvaluatedHand = {
+              ...evaluated,
+              bestFiveCards: sortCardsForDisplay(handCards)
+            };
+            const comboKey = current.bestFiveCards.slice().sort().join(",");
+
+            if (!best || compareEvaluatedHands(current, best) > 0) {
+              best = current;
+              bestKey = comboKey;
+              continue;
+            }
+
+            if (best && compareEvaluatedHands(current, best) === 0 && comboKey < bestKey) {
+              best = current;
+              bestKey = comboKey;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (!best) {
+    throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", "Unable to evaluate any five-card hand.");
+  }
+
+  return best;
+}
+
 export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
   const nextRoomCode = options.nextRoomCode ?? defaultRoomCodeGenerator;
   const nextHostPlayerId = options.nextHostPlayerId ?? defaultHostIdGenerator;
@@ -543,6 +849,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     const totalContributionByPlayerId: Record<string, number> = {};
     const pendingActionPlayerIds: string[] = [];
     const pots: PotBreakdown[] = [];
+    let showdownSummary: ShowdownSummary | null = null;
     if (runtime) {
       for (const [playerId, amount] of runtime.currentBetByPlayerId.entries()) {
         currentBetByPlayerId[playerId] = amount;
@@ -564,6 +871,29 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
           contributorPlayerIds: [...pot.contributorPlayerIds],
           eligiblePlayerIds: [...pot.eligiblePlayerIds]
         });
+      }
+      if (runtime.showdownSummary) {
+        showdownSummary = {
+          resolvedAtStreet: runtime.showdownSummary.resolvedAtStreet,
+          communityCards: [...runtime.showdownSummary.communityCards],
+          playerResults: runtime.showdownSummary.playerResults.map((player) => ({
+            playerId: player.playerId,
+            displayName: player.displayName,
+            seatIndex: player.seatIndex,
+            bestHandLabel: player.bestHandLabel,
+            bestFiveCards: player.bestFiveCards ? [...player.bestFiveCards] : null
+          })),
+          potResults: runtime.showdownSummary.potResults.map((potResult) => ({
+            potIndex: potResult.potIndex,
+            kind: potResult.kind,
+            amount: potResult.amount,
+            eligiblePlayerIds: [...potResult.eligiblePlayerIds],
+            winnerPlayerIds: [...potResult.winnerPlayerIds],
+            winnerHandLabel: potResult.winnerHandLabel,
+            payoutByPlayerId: { ...potResult.payoutByPlayerId }
+          })),
+          totalPayoutByPlayerId: { ...runtime.showdownSummary.totalPayoutByPlayerId }
+        };
       }
     }
 
@@ -588,6 +918,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       totalContributionByPlayerId,
       pendingActionPlayerIds,
       pots,
+      showdownSummary,
       expectedNextActions: getExpectedNextActions(room.state.street, room.status),
       playerCount: room.state.players.filter((player) => player.isConnected).length,
       players: room.state.players.map((player) => ({
@@ -841,7 +1172,8 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       currentBetByPlayerId,
       totalContributionByPlayerId,
       pendingActionPlayerIds: new Set<string>(),
-      pots: []
+      pots: [],
+      showdownSummary: null
     };
 
     currentBetByPlayerId.set(params.smallBlindPlayerId, params.smallBlindAmountPosted);
@@ -1019,6 +1351,113 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     runtime.pots = pots;
   }
 
+  function buildShowdownSummary(room: RoomRecord, runtime: HandRuntime): ShowdownSummary {
+    if (room.state.communityCards.length < 5) {
+      throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", "Showdown requires five community cards.");
+    }
+
+    const playersById = new Map(room.state.players.map((player) => [player.playerId, player] as const));
+    const communityCards = room.state.communityCards.map((card) => card as CardCode);
+    const evaluationByPlayerId = new Map<string, EvaluatedHand>();
+    const playerResults: ShowdownPlayerResult[] = [];
+
+    for (const player of room.state.players.slice().sort((left, right) => left.seatIndex - right.seatIndex)) {
+      const holeCards = runtime.holeCardsByPlayerId.get(player.playerId) ?? [];
+      const eligibleForAnyPot = runtime.pots.some((pot) => pot.eligiblePlayerIds.includes(player.playerId));
+
+      if (!eligibleForAnyPot || holeCards.length < 2) {
+        playerResults.push({
+          playerId: player.playerId,
+          displayName: player.displayName,
+          seatIndex: player.seatIndex,
+          bestHandLabel: null,
+          bestFiveCards: null
+        });
+        continue;
+      }
+
+      const evaluated = evaluateBestHandFromCards([...holeCards, ...communityCards]);
+      evaluationByPlayerId.set(player.playerId, evaluated);
+      playerResults.push({
+        playerId: player.playerId,
+        displayName: player.displayName,
+        seatIndex: player.seatIndex,
+        bestHandLabel: evaluated.label,
+        bestFiveCards: [...evaluated.bestFiveCards]
+      });
+    }
+
+    const totalPayoutByPlayerId: Record<string, number> = {};
+    const potResults: ShowdownPotResult[] = [];
+
+    for (const pot of runtime.pots) {
+      const eligiblePlayerIds = pot.eligiblePlayerIds.filter((playerId) => evaluationByPlayerId.has(playerId));
+      const eligibleEvaluations = eligiblePlayerIds
+        .map((playerId) => ({
+          playerId,
+          evaluated: evaluationByPlayerId.get(playerId)!
+        }))
+        .sort((left, right) => {
+          const leftSeat = playersById.get(left.playerId)?.seatIndex ?? 0;
+          const rightSeat = playersById.get(right.playerId)?.seatIndex ?? 0;
+          return leftSeat - rightSeat;
+        });
+
+      if (eligibleEvaluations.length === 0) {
+        potResults.push({
+          potIndex: pot.potIndex,
+          kind: pot.kind,
+          amount: pot.amount,
+          eligiblePlayerIds,
+          winnerPlayerIds: [],
+          winnerHandLabel: null,
+          payoutByPlayerId: {}
+        });
+        continue;
+      }
+
+      let winningEvaluation = eligibleEvaluations[0]!;
+      for (const contender of eligibleEvaluations.slice(1)) {
+        if (compareEvaluatedHands(contender.evaluated, winningEvaluation.evaluated) > 0) {
+          winningEvaluation = contender;
+        }
+      }
+
+      const winnerPlayerIds = eligibleEvaluations
+        .filter((contender) => compareEvaluatedHands(contender.evaluated, winningEvaluation.evaluated) === 0)
+        .map((contender) => contender.playerId);
+
+      const payoutByPlayerId: Record<string, number> = {};
+      const equalShare = Math.floor(pot.amount / winnerPlayerIds.length);
+      const remainder = pot.amount % winnerPlayerIds.length;
+
+      for (let index = 0; index < winnerPlayerIds.length; index += 1) {
+        const winnerId = winnerPlayerIds[index]!;
+        const awarded = equalShare + (index < remainder ? 1 : 0);
+        payoutByPlayerId[winnerId] = awarded;
+        totalPayoutByPlayerId[winnerId] = (totalPayoutByPlayerId[winnerId] ?? 0) + awarded;
+      }
+
+      potResults.push({
+        potIndex: pot.potIndex,
+        kind: pot.kind,
+        amount: pot.amount,
+        eligiblePlayerIds,
+        winnerPlayerIds,
+        winnerHandLabel: winningEvaluation.evaluated.label,
+        payoutByPlayerId
+      });
+    }
+
+    return {
+      resolvedAtStreet: "showdown",
+      communityCards: [...communityCards],
+      playerResults,
+      potResults,
+      totalPayoutByPlayerId
+    };
+  }
+
   function revealCardsForStreet(room: RoomRecord, street: HandStreet): void {
     if (street === "flop") {
       room.state.communityCards.push(...drawCards(room, FLOP_CARD_COUNT));
@@ -1069,6 +1508,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       room.state.street = "showdown";
       room.state.actingPlayerId = null;
       runtime.pendingActionPlayerIds.clear();
+      runtime.showdownSummary = null;
       return;
     }
 
@@ -1089,10 +1529,12 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       room.state.street = "showdown";
       room.state.actingPlayerId = null;
       runtime.pendingActionPlayerIds.clear();
+      runtime.showdownSummary = null;
       return;
     }
 
     room.state.street = nextStreet;
+    runtime.showdownSummary = null;
     revealCardsForStreet(room, nextStreet);
     resetRoundBets(room, runtime);
     const nextActor = selectFirstPostflopActor(room);
@@ -1104,6 +1546,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       room.state.street = "showdown";
       room.state.actingPlayerId = null;
       runtime.pendingActionPlayerIds.clear();
+      runtime.showdownSummary = null;
     }
   }
 
@@ -1492,9 +1935,17 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       throw new RoomHandStateError("HAND_ALREADY_COMPLETE", "Hand is already complete.");
     }
 
-    room.state.street = nextStreet;
     const runtime = requireHandRuntime(room);
+    if (nextStreet === "complete" && !runtime.showdownSummary) {
+      throw new RoomHandStateError(
+        "HAND_PHASE_OUT_OF_ORDER",
+        "Showdown must be resolved before completing the hand."
+      );
+    }
+
+    room.state.street = nextStreet;
     if (nextStreet === "flop" || nextStreet === "turn" || nextStreet === "river") {
+      runtime.showdownSummary = null;
       revealCardsForStreet(room, nextStreet);
       resetRoundBets(room, runtime);
       const nextActor = selectFirstPostflopActor(room);
@@ -1502,6 +1953,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       setPendingActionPlayersForRound(room, runtime, nextActor);
       prunePendingActionPlayers(room, runtime);
     } else if (nextStreet === "showdown") {
+      runtime.showdownSummary = null;
       revealRemainingCommunityCardsForShowdown(room);
       room.state.actingPlayerId = null;
       runtime.pendingActionPlayerIds.clear();
@@ -1526,6 +1978,44 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       advancedByPlayerId: actor.playerId,
       advancedByDisplayName: actor.displayName,
       previousStreet: currentStreet
+    };
+  }
+
+  function resolveShowdown(actorPlayerId: string, roomCode: string): ResolveShowdownResult {
+    const normalizedRoomCode = normalizeRoomCodeForHandAction(roomCode);
+    const room = roomsByCode.get(normalizedRoomCode);
+
+    if (!room) {
+      throw new RoomHandStateError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    const actor = room.state.players.find((player) => player.playerId === actorPlayerId && player.isConnected);
+    if (!actor) {
+      throw new RoomHandStateError("ACTOR_NOT_FOUND", "Acting player is not active in this room.");
+    }
+
+    if (actor.playerId !== room.hostPlayerId) {
+      throw new RoomHandStateError("HOST_ONLY_ACTION", "Only host may resolve showdown.");
+    }
+
+    if (room.status !== "in-hand") {
+      throw new RoomHandStateError("ROOM_NOT_IN_HAND", "Room is not currently running an active hand.");
+    }
+
+    if (room.state.street !== "showdown") {
+      throw new RoomHandStateError("HAND_PHASE_OUT_OF_ORDER", "Showdown can only be resolved on showdown street.");
+    }
+
+    const runtime = requireHandRuntime(room);
+    if (!runtime.showdownSummary) {
+      runtime.showdownSummary = buildShowdownSummary(room, runtime);
+    }
+
+    const roster = buildRosterSnapshot(room);
+    return {
+      ...roster,
+      resolvedByPlayerId: actor.playerId,
+      resolvedByDisplayName: actor.displayName
     };
   }
 
@@ -1653,6 +2143,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     startGame,
     performAction,
     advanceHandPhase,
+    resolveShowdown,
     getPlayerHandView,
     dissolveRoom,
     getRoster,
