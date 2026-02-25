@@ -689,6 +689,64 @@ test("disconnect can short-circuit to showdown and new host can resolve completi
   assert.equal(complete.street, "complete");
 });
 
+test("complete hand still pays showdown winner after disconnect in all-in scenario", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700029",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: (() => {
+      let id = 1;
+      return () => `player-${id++}`;
+    })()
+  });
+
+  const created = roomStore.createRoom("Host");
+  const p1 = roomStore.joinRoom("P1", created.roomCode);
+  const p2 = roomStore.joinRoom("P2", created.roomCode);
+
+  const room = roomStore.getRoom(created.roomCode);
+  assert.ok(room);
+  const hostState = room?.state.players.find((player) => player.playerId === created.hostPlayerId);
+  const p1State = room?.state.players.find((player) => player.playerId === p1.joinedPlayerId);
+  const p2State = room?.state.players.find((player) => player.playerId === p2.joinedPlayerId);
+  assert.ok(hostState && p1State && p2State);
+  hostState!.chips = 1000;
+  p1State!.chips = 400;
+  p2State!.chips = 700;
+
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+  roomStore.performAction(created.hostPlayerId, created.roomCode, { type: "all-in" });
+  roomStore.performAction(p1.joinedPlayerId, created.roomCode, { type: "all-in" });
+  const p2AllIn = roomStore.performAction(p2.joinedPlayerId, created.roomCode, { type: "all-in" });
+  assert.equal(p2AllIn.street, "showdown");
+  assert.equal(p2AllIn.pot, 2100);
+
+  const showdownRoom = roomStore.getRoom(created.roomCode);
+  assert.ok(showdownRoom?.handRuntime);
+  showdownRoom!.state.street = "showdown";
+  showdownRoom!.state.communityCards = ["Ah", "Kh", "Qh", "Jh", "2c"];
+  showdownRoom!.handRuntime!.holeCardsByPlayerId.set(created.hostPlayerId, ["Th", "9d"]);
+  showdownRoom!.handRuntime!.holeCardsByPlayerId.set(p1.joinedPlayerId, ["Ac", "Ad"]);
+  showdownRoom!.handRuntime!.holeCardsByPlayerId.set(p2.joinedPlayerId, ["Tc", "9c"]);
+
+  const resolved = roomStore.resolveShowdown(created.hostPlayerId, created.roomCode);
+  assert.deepEqual(resolved.showdownSummary?.totalPayoutByPlayerId, {
+    [created.hostPlayerId]: 2100
+  });
+
+  roomStore.disconnectPlayer(created.hostPlayerId, created.roomCode);
+  const reassignedRoom = roomStore.getRoom(created.roomCode);
+  assert.equal(reassignedRoom?.hostPlayerId, p1.joinedPlayerId);
+
+  const complete = roomStore.advanceHandPhase(p1.joinedPlayerId, created.roomCode, "showdown");
+  const completedHost = complete.players.find((player) => player.playerId === created.hostPlayerId);
+  assert.equal(completedHost?.isConnected, false);
+  assert.equal(completedHost?.chips, 2100);
+  assert.equal(
+    complete.players.reduce((sum, player) => sum + player.chips, 0),
+    2100
+  );
+});
+
 test("disconnect validates room code and known player", () => {
   const roomStore = createRoomStore({
     nextRoomCode: () => "700021",

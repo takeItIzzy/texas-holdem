@@ -1610,10 +1610,6 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     }
 
     for (const player of room.state.players) {
-      if (!player.isConnected) {
-        continue;
-      }
-
       const payout = showdownSummary.totalPayoutByPlayerId[player.playerId] ?? 0;
       player.chips += payout;
 

@@ -2050,3 +2050,54 @@ Next candidate features:
 
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
+
+# Session 2026-02-25 20:12 CST
+Goal:
+- Debug all-in chip settlement regression where pot chips could disappear instead of being fully credited to the showdown winner.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 95918cb6cd042c6180adbcb6d5aeb8ec95494432
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/test/room-store.test.ts
+  - claude-progress.txt
+
+Work completed:
+- Reproduced a real defect in settlement flow: if showdown winner disconnects before `complete`, payout was skipped and pot chips were effectively lost.
+- Root cause identified in `settleShowdownForHandCompletion`: payout loop skipped players with `isConnected=false`.
+- Fixed settlement to apply showdown payouts to all seated players (connected and disconnected), then apply bust/disconnect state transitions based on resulting chip counts.
+- Added regression test `complete hand still pays showdown winner after disconnect in all-in scenario` to lock behavior.
+- Left `feature_list.json` unchanged (all features are already `passes=true`; regression hotfix session).
+
+Verification evidence:
+- commands: npm run test --workspace backend
+- key outputs: backend tests all passed (`38/38`), including new disconnect + all-in payout regression test.
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed (`2 + 38 + 2`).
+- commands: npm run build
+- key outputs: shared/backend/frontend module/load checks all passed.
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`).
+- commands: targeted local repro script with `node --experimental-strip-types` before fix
+- key outputs: after showdown winner disconnect + complete, chip total collapsed to `0` despite payout map showing winner should receive full pot.
+- commands: targeted local repro path after fix (covered by automated backend test)
+- key outputs: disconnected winner receives full showdown payout; total chips remain conserved.
+
+Files changed:
+- backend/src/room-store.ts
+- backend/test/room-store.test.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev checks.
+- Feature-list immutability validator was not applicable because no `passes` flip was performed.
