@@ -2390,3 +2390,68 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
 - Feature-list immutability validator was not applicable because no `passes` flip was performed.
+
+# Session 2026-02-25 23:02 CST
+Goal:
+- Add betting chip-flight animation: on bet/call/raise, chips fly from the acting player's stack to table center, pause for 1s, then fly into the pot.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 7870b5738b274a635b0c518977c7bc52a6756e61
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Added chip-flight visual layer and token styles (`.chip-flight-layer`, `.chip-flight-token`, token stack levels, amount badge, tone variants).
+- Added room-page chip-flight runtime helpers:
+  - flight queue to serialize overlapping animations,
+  - viewport point capture helpers,
+  - staged movement helper with transition-end fallback,
+  - reduced-motion fallback path.
+- Added seat identity marker (`data-seat-player-id`) in seat grid render to resolve the current player's chip-stack origin element.
+- Wired animation trigger into successful `performAction` response path for only `call`, `bet`, and `raise`.
+- Implemented exact sequence per request: source stack -> table center -> hold `1000ms` -> pot.
+- Left `feature_list.json` unchanged (all tracked features already `passes=true`; this session is a UI enhancement hotfix).
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build verification passed
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed (`2 + 39 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed
+- commands: UI e2e tool fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp e2e on isolated localhost ports (`frontend 5273`, `backend 4274`)
+- key outputs:
+  - host created room `615825`; second player joined successfully; host started game to preflop action state
+  - host clicked `跟注`; chip-flight token appeared and was sampled over time (`sampleCount=186`)
+  - first sample was near source stack (`sourceDistanceAtStart=3.49px`)
+  - center hold duration measured at `1159ms` (requirement: 1s pause)
+  - final sample landed near pot (`potDistanceAtEnd=3px`, `reachedPot=true`)
+  - path flags: `reachedCenter=true`, `reachedPot=true`
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
+- Feature-list immutability validator was not applicable because no `passes` flip was performed.

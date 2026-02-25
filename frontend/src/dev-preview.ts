@@ -425,6 +425,98 @@ button[disabled] {
   color: rgba(236, 250, 244, 0.74);
   font-size: 0.64rem;
 }
+.chip-flight-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  overflow: hidden;
+}
+.chip-flight-token {
+  --flight-chip-light: #f0c18b;
+  --flight-chip-main: #d89147;
+  --flight-chip-edge: #7b4c24;
+  position: absolute;
+  width: 1.28rem;
+  height: 0.34rem;
+  margin-left: -0.64rem;
+  margin-top: -0.38rem;
+  filter: drop-shadow(0 6px 9px rgba(0, 0, 0, 0.3));
+}
+.chip-flight-token__chip {
+  position: absolute;
+  left: 0;
+  width: 1.28rem;
+  height: 0.34rem;
+  border-radius: 999px;
+  border: 1px solid rgba(24, 14, 8, 0.46);
+  background: linear-gradient(180deg, var(--flight-chip-light) 0%, var(--flight-chip-main) 42%, var(--flight-chip-edge) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.34);
+}
+.chip-flight-token__chip::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 58%;
+  height: 36%;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  border: 1px solid rgba(255, 245, 225, 0.92);
+  opacity: 0.82;
+}
+.chip-flight-token__chip--1 {
+  bottom: 0;
+}
+.chip-flight-token__chip--2 {
+  bottom: 0.2rem;
+}
+.chip-flight-token__chip--3 {
+  bottom: 0.4rem;
+}
+.chip-flight-token__badge {
+  position: absolute;
+  left: 50%;
+  top: -0.82rem;
+  transform: translateX(-50%);
+  min-width: 1.18rem;
+  text-align: center;
+  padding: 0.09rem 0.24rem;
+  border-radius: 999px;
+  background: rgba(18, 12, 9, 0.74);
+  color: #f9edd2;
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+}
+.chip-flight-token--obsidian {
+  --flight-chip-light: #646874;
+  --flight-chip-main: #424550;
+  --flight-chip-edge: #20222b;
+}
+.chip-flight-token--amber {
+  --flight-chip-light: #f0c18b;
+  --flight-chip-main: #d89147;
+  --flight-chip-edge: #7b4c24;
+}
+.chip-flight-token--emerald {
+  --flight-chip-light: #76ce9a;
+  --flight-chip-main: #2d9b63;
+  --flight-chip-edge: #15623d;
+}
+.chip-flight-token--ruby {
+  --flight-chip-light: #f08692;
+  --flight-chip-main: #d24053;
+  --flight-chip-edge: #7f1f2e;
+}
+.chip-flight-token--ivory {
+  --flight-chip-light: #fff7dd;
+  --flight-chip-main: #eadab4;
+  --flight-chip-edge: #9f7f52;
+}
 .chip-pile--obsidian {
   --chip-top-light: #646874;
   --chip-top: #424550;
@@ -798,6 +890,9 @@ body[data-route="room"] .inline-error {
   }
   .chip-pile {
     animation: none;
+  }
+  .chip-flight-token {
+    transition: none !important;
   }
 }
 @media (min-width: 640px) {
@@ -1319,10 +1414,13 @@ ${renderApiBaseScript()}
   let latestRoster = null;
   let latestHandView = null;
   let currentRoomStatus = "waiting";
+  let chipFlightLayer = null;
+  let chipFlightQueue = Promise.resolve();
   const HOST_DIAGNOSTIC_LIMIT = 10;
   const hostDiagnostics = [];
   const cardStripStateByElement = new WeakMap();
   const chipStackStateByElement = new WeakMap();
+  const CHIP_ACTION_TYPES_WITH_FLIGHT = new Set(["call", "bet", "raise"]);
   const CHIP_PILE_MODEL = [
     { value: 500, tone: "obsidian" },
     { value: 100, tone: "amber" },
@@ -1616,6 +1714,175 @@ ${renderApiBaseScript()}
     }
 
     chipStackStateByElement.set(container, { signature: nextSignature });
+  };
+
+  const waitForMs = (durationMs) =>
+    new Promise((resolve) => {
+      window.setTimeout(resolve, durationMs);
+    });
+
+  const waitForNextFrame = () =>
+    new Promise((resolve) => {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(resolve);
+      });
+    });
+
+  const getElementCenterPoint = (element) => {
+    if (!(element instanceof HTMLElement)) {
+      return null;
+    }
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return null;
+    }
+    return {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2
+    };
+  };
+
+  const ensureChipFlightLayer = () => {
+    if (chipFlightLayer instanceof HTMLElement && chipFlightLayer.isConnected) {
+      return chipFlightLayer;
+    }
+    const layer = document.createElement("div");
+    layer.className = "chip-flight-layer";
+    document.body.appendChild(layer);
+    chipFlightLayer = layer;
+    return chipFlightLayer;
+  };
+
+  const pickChipToneByAmount = (amount) => {
+    const normalizedAmount = normalizeChipAmount(amount);
+    for (const pileModel of CHIP_PILE_MODEL) {
+      if (normalizedAmount >= pileModel.value) {
+        return pileModel.tone;
+      }
+    }
+    return "ivory";
+  };
+
+  const createChipFlightToken = (amount) => {
+    const normalizedAmount = normalizeChipAmount(amount);
+    const token = document.createElement("div");
+    token.className = "chip-flight-token chip-flight-token--" + pickChipToneByAmount(normalizedAmount);
+
+    const chipLevels = [
+      "chip-flight-token__chip--1",
+      "chip-flight-token__chip--2",
+      "chip-flight-token__chip--3"
+    ];
+    for (const levelClass of chipLevels) {
+      const chip = document.createElement("span");
+      chip.className = "chip-flight-token__chip " + levelClass;
+      chip.setAttribute("aria-hidden", "true");
+      token.appendChild(chip);
+    }
+
+    const badge = document.createElement("span");
+    badge.className = "chip-flight-token__badge";
+    badge.textContent = "+" + String(normalizedAmount);
+    token.appendChild(badge);
+    return token;
+  };
+
+  const animateChipFlightStep = async (token, targetPoint, durationMs, easing) => {
+    await new Promise((resolve) => {
+      let resolved = false;
+      const finish = () => {
+        if (resolved) {
+          return;
+        }
+        resolved = true;
+        resolve(undefined);
+      };
+      const onEnd = () => {
+        token.removeEventListener("transitionend", onEnd);
+        finish();
+      };
+      token.addEventListener("transitionend", onEnd, { once: true });
+      token.style.transition = "transform " + String(durationMs) + "ms " + easing;
+      token.style.transform =
+        "translate(" + String(Math.round(targetPoint.x)) + "px, " + String(Math.round(targetPoint.y)) + "px)";
+      window.setTimeout(() => {
+        token.removeEventListener("transitionend", onEnd);
+        finish();
+      }, durationMs + 100);
+    });
+  };
+
+  const runChipFlightAnimation = async (amount) => {
+    if (!(seatGrid instanceof HTMLElement)) {
+      return;
+    }
+    const normalizedAmount = normalizeChipAmount(amount);
+    if (normalizedAmount <= 0) {
+      return;
+    }
+
+    const sourceSeat = seatGrid.querySelector('[data-seat-player-id="' + activePlayerId + '"]');
+    const sourceChipStack =
+      sourceSeat instanceof HTMLElement
+        ? sourceSeat.querySelector(".seat-chip-stack")
+        : null;
+    const sourcePoint = getElementCenterPoint(sourceChipStack);
+    const tableCenterPoint = getElementCenterPoint(tableCard);
+    const potPoint = getElementCenterPoint(potChipStack);
+    if (!sourcePoint || !tableCenterPoint || !potPoint) {
+      return;
+    }
+
+    const layer = ensureChipFlightLayer();
+    if (!(layer instanceof HTMLElement)) {
+      return;
+    }
+
+    const token = createChipFlightToken(normalizedAmount);
+    token.style.transform =
+      "translate(" + String(Math.round(sourcePoint.x)) + "px, " + String(Math.round(sourcePoint.y)) + "px)";
+    layer.appendChild(token);
+
+    try {
+      const reducedMotion =
+        window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      await waitForNextFrame();
+      if (reducedMotion) {
+        token.style.transition = "none";
+        token.style.transform =
+          "translate(" + String(Math.round(potPoint.x)) + "px, " + String(Math.round(potPoint.y)) + "px)";
+        await waitForMs(70);
+        return;
+      }
+
+      await animateChipFlightStep(
+        token,
+        tableCenterPoint,
+        340,
+        "cubic-bezier(0.22, 0.76, 0.26, 1)"
+      );
+      await waitForMs(1000);
+      await animateChipFlightStep(
+        token,
+        potPoint,
+        360,
+        "cubic-bezier(0.2, 0.78, 0.24, 1)"
+      );
+    } finally {
+      token.remove();
+    }
+  };
+
+  const queueChipFlightAnimation = (amount) => {
+    const normalizedAmount = normalizeChipAmount(amount);
+    if (normalizedAmount <= 0) {
+      return;
+    }
+    chipFlightQueue = chipFlightQueue
+      .catch(() => undefined)
+      .then(() => runChipFlightAnimation(normalizedAmount));
   };
 
   const parseCardFace = (card) => {
@@ -2021,6 +2288,9 @@ ${renderApiBaseScript()}
     for (const entry of normalizedPlayers) {
       const item = document.createElement("div");
       item.className = "seat-item";
+      if (typeof entry.playerId === "string" && entry.playerId.length > 0) {
+        item.setAttribute("data-seat-player-id", entry.playerId);
+      }
       if (entry.playerId === activePlayerId) {
         item.className += " seat-item--self";
       }
@@ -2666,7 +2936,15 @@ ${renderApiBaseScript()}
         throw buildSafeServerError(payload, fallbackMessage);
       }
 
+      const resolvedActionType =
+        payload && typeof payload.actionType === "string" ? payload.actionType : actionType;
+      const amountCommitted =
+        payload && typeof payload.amountCommitted === "number" ? payload.amountCommitted : 0;
+
       applyRosterPayload(payload);
+      if (CHIP_ACTION_TYPES_WITH_FLIGHT.has(resolvedActionType)) {
+        queueChipFlightAnimation(amountCommitted);
+      }
       await refreshHandView();
       setEventMessage("已发送操作：" + actionType + "。");
     } catch (error) {
