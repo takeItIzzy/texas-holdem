@@ -2455,3 +2455,70 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
 - Feature-list immutability validator was not applicable because no `passes` flip was performed.
+
+# Session 2026-02-25 23:36 CST
+Goal:
+- Fix chip-flight visibility so each client can see other players' bet/call/raise chip-flight animations, not only their own.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: c967b49cda263d8a44bf9f4139c5516c69fff363
+- SESSION_SCOPE_PATHS:
+  - backend/src/dev-server.ts
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Updated backend SSE roster event publisher to include action metadata for action events:
+  - `actionType`
+  - `amountCommitted`
+- Shifted frontend chip-flight trigger source from local `performAction` response to authoritative SSE roster events, so all connected clients receive the same trigger source.
+- Updated frontend chip-flight runner to accept explicit actor identity (`changedPlayerId`) and animate from that seat's chip stack.
+- Added fallback amount inference in frontend when SSE action metadata is missing/empty by diffing player `currentBet` across previous/next roster snapshots.
+- Added conservative trigger rule:
+  - animate for known `call/bet/raise`
+  - if actionType missing, animate only when inferred committed amount is positive
+- Removed local-only post-action trigger path in `performAction` to prevent duplicate self animations.
+- Left `feature_list.json` unchanged (all tracked features already `passes=true`; this session is a multiplayer UI synchronization hotfix).
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build verification passed
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed (`2 + 39 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed
+- commands: UI e2e tool fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp cross-client verification on isolated localhost ports (`frontend 5273`, `backend 4274`)
+- key outputs:
+  - host and player entered room `020713`, host started hand to in-hand state
+  - on player client, triggered host `call` action and sampled animation timeline
+  - remote-action sample captured `sampleCount=207`
+  - final sampled token position reached pot area (`dPot≈3.56px`, `sawNearPot=true`)
+  - confirms non-actor client received and rendered other player's chip-flight animation
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- backend/src/dev-server.ts
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
+- Feature-list immutability validator was not applicable because no `passes` flip was performed.

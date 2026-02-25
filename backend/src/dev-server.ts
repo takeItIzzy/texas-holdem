@@ -248,6 +248,8 @@ function publishRosterEvent(params: {
     | "showdown";
   changedPlayerId?: string;
   changedDisplayName?: string;
+  actionType?: string;
+  amountCommitted?: number;
 }): void {
   const subscribers = streamSubscribersByRoomCode.get(params.roomCode) ?? new Set<ServerResponse>();
 
@@ -275,6 +277,9 @@ function publishRosterEvent(params: {
     eventType: params.eventType,
     changedPlayerId: params.changedPlayerId ?? null,
     changedDisplayName: params.changedDisplayName ?? null,
+    actionType: params.actionType ?? null,
+    amountCommitted:
+      typeof params.amountCommitted === "number" ? params.amountCommitted : null,
     occurredAtMs: Date.now()
   };
 
@@ -988,7 +993,9 @@ const server = createServer(async (req, res) => {
             roomCode: result.roomCode,
             eventType: result.actionSequenceStatus === "applied" ? "action" : "sync",
             changedPlayerId: result.actedByPlayerId,
-            changedDisplayName: result.actedByDisplayName
+            changedDisplayName: result.actedByDisplayName,
+            actionType: result.actionType,
+            amountCommitted: result.amountCommitted
           });
           return;
         }

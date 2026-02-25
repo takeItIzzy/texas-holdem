@@ -1812,8 +1812,11 @@ ${renderApiBaseScript()}
     });
   };
 
-  const runChipFlightAnimation = async (amount) => {
+  const runChipFlightAnimation = async (actorPlayerId, amount) => {
     if (!(seatGrid instanceof HTMLElement)) {
+      return;
+    }
+    if (typeof actorPlayerId !== "string" || actorPlayerId.length === 0) {
       return;
     }
     const normalizedAmount = normalizeChipAmount(amount);
@@ -1821,7 +1824,7 @@ ${renderApiBaseScript()}
       return;
     }
 
-    const sourceSeat = seatGrid.querySelector('[data-seat-player-id="' + activePlayerId + '"]');
+    const sourceSeat = seatGrid.querySelector('[data-seat-player-id="' + actorPlayerId + '"]');
     const sourceChipStack =
       sourceSeat instanceof HTMLElement
         ? sourceSeat.querySelector(".seat-chip-stack")
@@ -1875,14 +1878,46 @@ ${renderApiBaseScript()}
     }
   };
 
-  const queueChipFlightAnimation = (amount) => {
+  const queueChipFlightAnimation = (actorPlayerId, amount) => {
+    if (typeof actorPlayerId !== "string" || actorPlayerId.length === 0) {
+      return;
+    }
     const normalizedAmount = normalizeChipAmount(amount);
     if (normalizedAmount <= 0) {
       return;
     }
     chipFlightQueue = chipFlightQueue
       .catch(() => undefined)
-      .then(() => runChipFlightAnimation(normalizedAmount));
+      .then(() => runChipFlightAnimation(actorPlayerId, normalizedAmount));
+  };
+
+  const readPlayerCurrentBet = (rosterPayload, playerId) => {
+    if (
+      !rosterPayload ||
+      typeof rosterPayload !== "object" ||
+      !Array.isArray(rosterPayload.players) ||
+      typeof playerId !== "string" ||
+      playerId.length === 0
+    ) {
+      return 0;
+    }
+    const entry = rosterPayload.players.find(
+      (playerEntry) =>
+        playerEntry &&
+        typeof playerEntry === "object" &&
+        typeof playerEntry.playerId === "string" &&
+        playerEntry.playerId === playerId
+    );
+    if (!entry || typeof entry.currentBet !== "number" || !Number.isFinite(entry.currentBet)) {
+      return 0;
+    }
+    return Math.max(0, Math.floor(entry.currentBet));
+  };
+
+  const inferActionCommittedAmount = (previousRoster, nextRoster, actorPlayerId) => {
+    const previousBet = readPlayerCurrentBet(previousRoster, actorPlayerId);
+    const nextBet = readPlayerCurrentBet(nextRoster, actorPlayerId);
+    return Math.max(0, nextBet - previousBet);
   };
 
   const parseCardFace = (card) => {
@@ -2818,6 +2853,7 @@ ${renderApiBaseScript()}
     stream.addEventListener("roster", (event) => {
       try {
         const payload = JSON.parse(event.data);
+        const previousRoster = latestRoster;
 
         applyRosterPayload(payload);
         if (payload && payload.roomStatus === "in-hand") {
@@ -2837,7 +2873,33 @@ ${renderApiBaseScript()}
 
         const changedName =
           payload && typeof payload.changedDisplayName === "string" ? payload.changedDisplayName : "";
+        const changedPlayerId =
+          payload && typeof payload.changedPlayerId === "string" ? payload.changedPlayerId : "";
         const eventType = payload && typeof payload.eventType === "string" ? payload.eventType : "sync";
+        const actionType =
+          payload && typeof payload.actionType === "string" ? payload.actionType : "";
+        const amountCommittedFromPayload =
+          payload && typeof payload.amountCommitted === "number" ? payload.amountCommitted : null;
+        const inferredAmountCommitted = inferActionCommittedAmount(
+          previousRoster,
+          payload,
+          changedPlayerId
+        );
+        const resolvedAmountCommitted =
+          typeof amountCommittedFromPayload === "number" && amountCommittedFromPayload > 0
+            ? amountCommittedFromPayload
+            : inferredAmountCommitted;
+        const shouldAnimateAction =
+          CHIP_ACTION_TYPES_WITH_FLIGHT.has(actionType) ||
+          (actionType.length === 0 && resolvedAmountCommitted > 0);
+
+        if (
+          eventType === "action" &&
+          changedPlayerId &&
+          shouldAnimateAction
+        ) {
+          queueChipFlightAnimation(changedPlayerId, resolvedAmountCommitted);
+        }
 
         if (eventType === "join" && changedName) {
           setEventMessage(changedName + " 加入了房间。");
@@ -2936,15 +2998,7 @@ ${renderApiBaseScript()}
         throw buildSafeServerError(payload, fallbackMessage);
       }
 
-      const resolvedActionType =
-        payload && typeof payload.actionType === "string" ? payload.actionType : actionType;
-      const amountCommitted =
-        payload && typeof payload.amountCommitted === "number" ? payload.amountCommitted : 0;
-
       applyRosterPayload(payload);
-      if (CHIP_ACTION_TYPES_WITH_FLIGHT.has(resolvedActionType)) {
-        queueChipFlightAnimation(amountCommitted);
-      }
       await refreshHandView();
       setEventMessage("已发送操作：" + actionType + "。");
     } catch (error) {
