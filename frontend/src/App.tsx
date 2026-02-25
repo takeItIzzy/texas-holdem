@@ -9,16 +9,16 @@ export function App() {
       createEmptyRoomState({
         roomCode: "123456",
         hostPlayerId: "host-preview",
-        hostDisplayName: "Host"
+        hostDisplayName: "房主"
       }),
     []
   );
 
   return (
     <main>
-      <h1>Texas Holdem Party Local</h1>
+      <h1>德州扑克本地派对</h1>
       <p>{formatLobbyHeadline(previewSnapshot)}</p>
-      <p>Workspace foundation ready for room create/join features.</p>
+      <p>工作区基础已就绪，可继续开发创建/加入房间功能。</p>
     </main>
   );
 }

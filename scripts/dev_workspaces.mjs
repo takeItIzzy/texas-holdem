@@ -17,7 +17,7 @@ const workspaceRuns = [
     env: {
       HOST: "0.0.0.0",
       PORT: "5173",
-      API_BASE_URL: "http://127.0.0.1:4174"
+      API_PORT: "4174"
     }
   }
 ];

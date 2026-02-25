@@ -245,16 +245,42 @@ button[disabled] {
   letter-spacing: 0.08em;
 }
 .table-card {
+  position: relative;
   margin-top: 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 0.85rem;
-  background: linear-gradient(180deg, #103f2f, #0e3125);
+  border: 1px solid #78532f;
+  border-radius: 1rem;
+  background:
+    radial-gradient(circle at 50% 34%, rgba(44, 128, 83, 0.95) 0%, rgba(17, 69, 45, 0.98) 66%),
+    linear-gradient(180deg, #1d5f40 0%, #133927 100%);
   color: #ecfff6;
-  padding: 0.78rem;
+  padding: 0.82rem;
+  box-shadow:
+    inset 0 0 0 2px rgba(222, 196, 150, 0.2),
+    inset 0 22px 34px rgba(255, 255, 255, 0.07),
+    inset 0 -24px 30px rgba(0, 0, 0, 0.24),
+    0 12px 26px rgba(13, 8, 5, 0.38);
+  overflow: hidden;
+}
+.table-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(
+      125deg,
+      rgba(255, 255, 255, 0.06) 0 2px,
+      rgba(0, 0, 0, 0) 2px 5px
+    );
+  opacity: 0.16;
+}
+.table-card > * {
+  position: relative;
+  z-index: 1;
 }
 .table-card h2 {
   margin: 0 0 0.55rem;
-  font-size: 0.98rem;
+  font-size: 1rem;
 }
 .table-row {
   display: flex;
@@ -265,29 +291,103 @@ button[disabled] {
   font-size: 0.86rem;
 }
 .table-row strong {
-  color: #b7f0d4;
+  color: #dcf8e9;
 }
 .card-strip {
   margin-top: 0.6rem;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.36rem;
+  gap: 0.46rem;
 }
 .playing-card {
-  border-radius: 0.48rem;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: #f6fff9;
-  color: #14211c;
-  min-width: 2rem;
-  text-align: center;
+  position: relative;
+  width: 3rem;
+  height: 4.25rem;
+  border-radius: 0.44rem;
+  border: 1px solid #cbcbcb;
+  background: linear-gradient(180deg, #ffffff 0%, #f2f2f2 100%);
+  color: #191919;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.08),
+    0 8px 16px rgba(8, 12, 10, 0.38);
+  overflow: hidden;
+  font-family: "Times New Roman", "Georgia", serif;
+}
+.playing-card--red {
+  color: #c6253f;
+}
+.playing-card--black {
+  color: #202020;
+}
+.playing-card__corner {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 0.92;
+}
+.playing-card__corner--top {
+  top: 0.22rem;
+  left: 0.22rem;
+}
+.playing-card__corner--bottom {
+  right: 0.22rem;
+  bottom: 0.22rem;
+  transform: rotate(180deg);
+}
+.playing-card__rank {
+  font-size: 0.75rem;
   font-weight: 700;
-  letter-spacing: 0.02em;
-  padding: 0.24rem 0.36rem;
-  font-size: 0.82rem;
+}
+.playing-card__suit {
+  font-size: 0.62rem;
+}
+.playing-card__pip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -54%);
+  font-size: 1.38rem;
+  line-height: 1;
+  opacity: 0.96;
+}
+.playing-card--placeholder {
+  border: 1px dashed rgba(227, 244, 234, 0.62);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e9f5ef;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.92rem;
+  font-family: "Trebuchet MS", "Avenir Next", "Segoe UI", sans-serif;
+  box-shadow: none;
 }
 .playing-card--hidden {
-  background: rgba(255, 255, 255, 0.16);
-  color: #ddf5e8;
+  border-color: #75489f;
+  background:
+    radial-gradient(circle at 30% 20%, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0) 38%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.16) 0 4px,
+      rgba(255, 255, 255, 0.05) 4px 8px
+    ),
+    linear-gradient(160deg, #6f3d95 0%, #3f1f66 100%);
+  color: #f6efff;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28),
+    0 7px 15px rgba(8, 12, 10, 0.4);
+}
+.playing-card__back-mark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
 }
 .seat-grid {
   margin-top: 0.62rem;
@@ -295,14 +395,15 @@ button[disabled] {
   gap: 0.48rem;
 }
 .seat-item {
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 0.7rem;
-  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(235, 216, 180, 0.4);
+  border-radius: 0.75rem;
+  background: rgba(20, 53, 37, 0.48);
   padding: 0.5rem 0.58rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 .seat-item--self {
-  border-color: rgba(183, 240, 212, 0.7);
-  background: rgba(183, 240, 212, 0.12);
+  border-color: rgba(239, 222, 181, 0.78);
+  background: rgba(33, 85, 58, 0.62);
 }
 .seat-head {
   display: flex;
@@ -314,23 +415,49 @@ button[disabled] {
 .seat-meta {
   margin-top: 0.25rem;
   font-size: 0.78rem;
-  color: #cfe9dc;
+  color: #ddf4e8;
+}
+.seat-card-strip {
+  margin-top: 0.38rem;
+  gap: 0.3rem;
+}
+.seat-card-strip .playing-card {
+  width: 2.02rem;
+  height: 2.88rem;
+}
+.seat-card-strip .playing-card__pip {
+  font-size: 1rem;
+}
+.seat-card-strip .playing-card__rank {
+  font-size: 0.6rem;
+}
+.seat-card-strip .playing-card__suit {
+  font-size: 0.5rem;
+}
+.seat-card-strip .playing-card__back-mark {
+  font-size: 0.78rem;
 }
 .action-card {
   margin-top: 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 0.85rem;
-  background: #f9fdfb;
-  padding: 0.7rem;
+  border: 1px solid #8f6f4f;
+  border-radius: 0.95rem;
+  background:
+    linear-gradient(180deg, #f2dfc5 0%, #e2c39f 100%);
+  padding: 0.76rem;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -6px 12px rgba(106, 66, 35, 0.16),
+    0 10px 20px rgba(17, 11, 7, 0.2);
 }
 .action-card h2 {
   margin: 0 0 0.45rem;
-  font-size: 0.95rem;
+  font-size: 0.98rem;
+  color: #3a2516;
 }
 .action-help {
   margin-top: 0.2rem;
-  font-size: 0.8rem;
-  color: var(--muted);
+  font-size: 0.82rem;
+  color: #5f4531;
 }
 .action-row {
   margin-top: 0.58rem;
@@ -351,30 +478,77 @@ button[disabled] {
   gap: 0.4rem;
 }
 .action-btn {
-  border: 1px solid var(--line);
-  border-radius: 0.66rem;
-  background: #f4fbf7;
-  color: #15563d;
+  border: 1px solid #9f7f5c;
+  border-radius: 0.68rem;
+  background: linear-gradient(180deg, #fcf5eb 0%, #e8d4bc 100%);
+  color: #3d2918;
   padding: 0.5rem 0.45rem;
   font-size: 0.82rem;
+  box-shadow: 0 2px 0 rgba(119, 79, 44, 0.25);
 }
 .action-btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: linear-gradient(180deg, #d33b52 0%, #9f2034 100%);
+  border-color: #7f1728;
+  color: #fff8f8;
 }
 .action-btn[disabled] {
-  opacity: 0.55;
+  opacity: 0.53;
 }
 .ghost {
   margin-top: 0.75rem;
   width: 100%;
-  border: 1px solid var(--line);
-  border-radius: 0.75rem;
-  background: #f4fbf7;
-  color: var(--accent);
+  border: 1px solid #9b7a57;
+  border-radius: 0.76rem;
+  background: linear-gradient(180deg, #f8ebd7 0%, #e7cfad 100%);
+  color: #4a3020;
   font-size: 0.92rem;
   padding: 0.72rem;
+  box-shadow: 0 2px 0 rgba(112, 73, 38, 0.24);
+}
+body[data-route="room"] {
+  background:
+    radial-gradient(circle at 16% 10%, rgba(248, 219, 171, 0.16) 0%, transparent 40%),
+    radial-gradient(circle at 84% 10%, rgba(54, 129, 84, 0.2) 0%, transparent 42%),
+    linear-gradient(160deg, #2f1e14 0%, #3e291b 45%, #28180f 100%);
+}
+body[data-route="room"] .panel {
+  width: min(100%, 36rem);
+  border: 1px solid #6b4e35;
+  background: linear-gradient(170deg, #4b3424 0%, #3e291b 100%);
+  box-shadow:
+    inset 0 0 0 2px rgba(208, 173, 132, 0.2),
+    0 24px 45px rgba(8, 5, 4, 0.5);
+}
+body[data-route="room"] .hero h1,
+body[data-route="room"] .hero p,
+body[data-route="room"] .hero .tip {
+  color: #f6e9d6;
+}
+body[data-route="room"] .badge {
+  background: linear-gradient(180deg, #e8d4b6 0%, #d2b488 100%);
+  color: #4e2f1a;
+}
+body[data-route="room"] .result-card {
+  border-color: #7a5a3f;
+  background: linear-gradient(180deg, #f4e4ce 0%, #e6cba7 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+}
+body[data-route="room"] .result-card,
+body[data-route="room"] .result-card .tip,
+body[data-route="room"] .result-card .result-row {
+  color: #3b2516;
+}
+body[data-route="room"] .result-row code {
+  color: #71311f;
+}
+body[data-route="room"] .street-pill {
+  background: linear-gradient(180deg, #f4d48d 0%, #d8a34f 100%);
+  color: #563013;
+}
+body[data-route="room"] .inline-error {
+  border-color: #cc9a95;
+  background: #ffe7e5;
+  color: #7f2222;
 }
 @media (min-width: 640px) {
   .panel {
@@ -1073,14 +1247,100 @@ ${renderApiBaseScript()}
       : street.replaceAll("-", " ");
   };
 
-  const formatCard = (card) => {
+  const parseCardFace = (card) => {
     if (typeof card !== "string" || card.length < 2) {
-      return "--";
+      return null;
     }
-    const suit = card.slice(-1).toUpperCase();
+
+    const suitCode = card.slice(-1).toLowerCase();
     const rawRank = card.slice(0, -1).toUpperCase();
-    const rank = rawRank === "T" ? "10" : rawRank;
-    return rank + suit;
+    const normalizedRank = rawRank === "10" ? "T" : rawRank;
+    const suitSymbolByCode = {
+      s: "♠",
+      h: "♥",
+      d: "♦",
+      c: "♣"
+    };
+    const suitSymbol = suitSymbolByCode[suitCode];
+    const rankIsValid = /^(A|K|Q|J|T|[2-9])$/.test(normalizedRank);
+
+    if (!suitSymbol || !rankIsValid) {
+      return null;
+    }
+
+    const rankText = normalizedRank === "T" ? "10" : normalizedRank;
+    const isRed = suitCode === "h" || suitCode === "d";
+
+    return {
+      rankText,
+      suitSymbol,
+      colorClass: isRed ? "playing-card--red" : "playing-card--black",
+      ariaLabel: rankText + suitSymbol
+    };
+  };
+
+  const createFaceCardElement = (card) => {
+    const face = parseCardFace(card);
+    const token = document.createElement("span");
+    token.className = "playing-card";
+
+    if (!face) {
+      token.classList.add("playing-card--placeholder");
+      token.textContent = "--";
+      return token;
+    }
+
+    token.classList.add(face.colorClass);
+    token.setAttribute("aria-label", face.ariaLabel);
+
+    const topCorner = document.createElement("span");
+    topCorner.className = "playing-card__corner playing-card__corner--top";
+    const topRank = document.createElement("span");
+    topRank.className = "playing-card__rank";
+    topRank.textContent = face.rankText;
+    const topSuit = document.createElement("span");
+    topSuit.className = "playing-card__suit";
+    topSuit.textContent = face.suitSymbol;
+    topCorner.appendChild(topRank);
+    topCorner.appendChild(topSuit);
+
+    const centerPip = document.createElement("span");
+    centerPip.className = "playing-card__pip";
+    centerPip.textContent = face.suitSymbol;
+
+    const bottomCorner = document.createElement("span");
+    bottomCorner.className = "playing-card__corner playing-card__corner--bottom";
+    const bottomRank = document.createElement("span");
+    bottomRank.className = "playing-card__rank";
+    bottomRank.textContent = face.rankText;
+    const bottomSuit = document.createElement("span");
+    bottomSuit.className = "playing-card__suit";
+    bottomSuit.textContent = face.suitSymbol;
+    bottomCorner.appendChild(bottomRank);
+    bottomCorner.appendChild(bottomSuit);
+
+    token.appendChild(topCorner);
+    token.appendChild(centerPip);
+    token.appendChild(bottomCorner);
+    return token;
+  };
+
+  const createHiddenCardElement = () => {
+    const token = document.createElement("span");
+    token.className = "playing-card playing-card--hidden";
+    token.setAttribute("aria-hidden", "true");
+    const mark = document.createElement("span");
+    mark.className = "playing-card__back-mark";
+    mark.textContent = "♠ ♥";
+    token.appendChild(mark);
+    return token;
+  };
+
+  const createEmptyCardElement = () => {
+    const token = document.createElement("span");
+    token.className = "playing-card playing-card--placeholder";
+    token.textContent = "--";
+    return token;
   };
 
   const setCardStrip = (container, cards, hiddenCount) => {
@@ -1094,25 +1354,16 @@ ${renderApiBaseScript()}
       : [];
 
     if (normalizedCards.length === 0 && hiddenCount <= 0) {
-      const placeholder = document.createElement("span");
-      placeholder.className = "playing-card playing-card--hidden";
-      placeholder.textContent = "--";
-      container.appendChild(placeholder);
+      container.appendChild(createEmptyCardElement());
       return;
     }
 
     for (const card of normalizedCards) {
-      const token = document.createElement("span");
-      token.className = "playing-card";
-      token.textContent = formatCard(card);
-      container.appendChild(token);
+      container.appendChild(createFaceCardElement(card));
     }
 
     for (let index = 0; index < hiddenCount; index += 1) {
-      const token = document.createElement("span");
-      token.className = "playing-card playing-card--hidden";
-      token.textContent = "??";
-      container.appendChild(token);
+      container.appendChild(createHiddenCardElement());
     }
   };
 
@@ -1331,6 +1582,24 @@ ${renderApiBaseScript()}
               return seatA - seatB;
             })
         : [];
+    const revealSeatHoleCards =
+      !!(
+        latestRoster &&
+        latestRoster.roomStatus === "in-hand" &&
+        (latestRoster.street === "showdown" || latestRoster.street === "complete")
+      );
+    const handViewByPlayerId = new Map();
+    if (latestHandView && Array.isArray(latestHandView.players)) {
+      for (const entry of latestHandView.players) {
+        if (
+          entry &&
+          typeof entry === "object" &&
+          typeof entry.playerId === "string"
+        ) {
+          handViewByPlayerId.set(entry.playerId, entry);
+        }
+      }
+    }
 
     for (const entry of normalizedPlayers) {
       const item = document.createElement("div");
@@ -1382,6 +1651,26 @@ ${renderApiBaseScript()}
 
       item.appendChild(head);
       item.appendChild(meta);
+
+      if (revealSeatHoleCards && typeof entry.playerId === "string") {
+        const handViewPlayer = handViewByPlayerId.get(entry.playerId);
+        const visibleCards =
+          handViewPlayer && Array.isArray(handViewPlayer.holeCards)
+            ? handViewPlayer.holeCards.filter((card) => typeof card === "string")
+            : [];
+        const hiddenCount =
+          handViewPlayer && typeof handViewPlayer.hiddenHoleCardCount === "number"
+            ? handViewPlayer.hiddenHoleCardCount
+            : 0;
+
+        if (visibleCards.length > 0 || hiddenCount > 0) {
+          const cards = document.createElement("div");
+          cards.className = "card-strip seat-card-strip";
+          setCardStrip(cards, visibleCards, hiddenCount);
+          item.appendChild(cards);
+        }
+      }
+
       seatGrid.appendChild(item);
     }
   };

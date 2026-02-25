@@ -22,5 +22,5 @@ export const FRONTEND_INBOUND_EVENTS: readonly ServerEventName[] = [
 ] as const;
 
 export function formatLobbyHeadline(snapshot: RoomStateSnapshot): string {
-  return `Room ${snapshot.roomCode} | ${snapshot.players.length} players`;
+  return `房间 ${snapshot.roomCode} | ${snapshot.players.length} 人`;
 }

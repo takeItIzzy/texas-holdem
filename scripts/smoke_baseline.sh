@@ -11,6 +11,6 @@ for _ in {1..25}; do
 done
 
 curl -sf "$URL/healthz" | jq -e '.status == "ok"' >/dev/null
-curl -sf "$URL/" | grep -q "Texas Holdem Party Local"
+curl -sf "$URL/" | grep -q "德州扑克本地派对"
 
 echo "baseline smoke passed"

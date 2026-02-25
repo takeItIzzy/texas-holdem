@@ -1939,3 +1939,60 @@ Next candidate features:
 
 Open risks/blockers:
 - Local port binding in this sandbox still requires escalation for baseline/dev server checks.
+
+# Session 2026-02-25 18:45 CST
+Goal:
+- Fix regression where players could not see other players' hole cards during showdown in room UI.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 0d7ba1db93c8c36804bce7220f83d0b6a0a9153d
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Added showdown/complete seat-level card reveal rendering in room seat grid by merging `latestHandView.players` into seat entries.
+- Kept reveal gated to `roomStatus === "in-hand"` and street in `showdown|complete` to avoid pre-showdown leakage.
+- Added compact seat-card styling so revealed per-seat hole cards remain readable without breaking mobile layout.
+- Left `feature_list.json` unchanged (all features already `passes=true`; this session was a regression hotfix).
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (2/2)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build verification passed
+- commands: bash init.sh (elevated)
+- key outputs: `stub server listening on http://0.0.0.0:4173`; `baseline smoke passed`
+- commands: UI e2e fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp e2e on isolated ports (`frontend 5273`, `backend 4274`)
+- key outputs:
+  - host created room `434039`; player joined successfully
+  - host started game and advanced to showdown via backend phase API
+  - host view at showdown displayed opponent seat hole cards (`座位 2: Player` showed two face-up cards)
+  - player view at showdown displayed host seat hole cards (`座位 1: Host` showed two face-up cards)
+- commands: npm run test
+- key outputs: shared/backend/frontend test suites all passed (`2 + 37 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks passed
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending (workspace contains pre-existing unrelated modifications)
+
+Next candidate features:
+- none (regression hotfix session)
+
+Open risks/blockers:
+- Existing long-running local dev processes on ports 5173/4174 required isolated verification ports for this session.
+- Feature-list immutability validator was not applicable because no `passes` flip was performed.
