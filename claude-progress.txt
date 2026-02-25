@@ -2580,3 +2580,53 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
 - Feature-list immutability validator was not applicable because no `passes` flip was performed.
+
+# Session 2026-02-25 23:56 CST
+Goal:
+- Fix mobile raise amount input zoom persistence after soft keyboard dismiss.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: bd6ec759c75944f4dbe274bc92e847abd56746a3
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Increased `.action-row input` font-size from `0.9rem` to `1rem` in the room action bar.
+- Kept the amount input at >=16px on mobile Safari to avoid focus-triggered auto zoom that can remain after keyboard dismissal.
+- Left `feature_list.json` unchanged (all tracked features already `passes=true`; this is a targeted regression hotfix).
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build verification passed
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed (`2 + 39 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed
+- commands: UI e2e tool fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp unusable in this session (`browser profile already running` then `Transport closed` after cleanup attempt)
+- commands: bash init.sh
+- key outputs: baseline smoke passed (elevated run required)
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Required UI browser automation could not complete in this session because `chrome-devtools-mcp` transport became unavailable after process cleanup.
+- Local port binding in this sandbox still requires elevation for baseline/dev checks.

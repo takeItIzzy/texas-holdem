@@ -785,7 +785,7 @@ button[disabled] {
   flex: 1;
   min-width: 0;
   padding: 0.58rem 0.62rem;
-  font-size: 0.9rem;
+  font-size: 1rem;
 }
 .action-grid {
   margin-top: 0.58rem;
