@@ -2281,3 +2281,64 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
 - Feature-list immutability validator was not applicable because no `passes` flip was performed.
+
+# Session 2026-02-25 22:34 CST
+Goal:
+- Add skeuomorphic chip-stack visualization on the in-hand table so pot and player chips render as realistic stacked chips instead of number-only text.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: d001384ffbbc9faefcda302c2bc01d8de70666ab
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Added a new chip-stack visual system in room UI CSS (`chip-stack-shell`, `chip-pile`, tone variants, layered highlights/shadows) for a skeuomorphic poker-chip look.
+- Added a lightweight chip-pile model and renderer in room page script to convert numeric stack values into bounded visual piles with denomination-style colors and quantity badges.
+- Upgraded table pot row from plain numeric output to numeric + chip-stack container rendering.
+- Added per-seat compact chip stacks in seat cards so each player's chips are now shown as mini stacked piles in addition to numeric values.
+- Added reduced-motion fallback for chip-pile entrance animation.
+- Left `feature_list.json` unchanged (all tracked features already `passes=true`; this session is a UI enhancement hotfix).
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build verification passed
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed (`2 + 39 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed
+- commands: UI e2e tool fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp e2e on isolated localhost ports (`frontend 5273`, `backend 4274`)
+- key outputs:
+  - host created room `279095`; second player joined successfully
+  - waiting state rendered pot chip placeholder (`无筹码`) and seat chip count badges (`x2`)
+  - after host started game, table entered `翻牌前`, pot became `30`, and pot chip stack rendered two piles (`x1`, `x1`)
+  - both seat cards rendered compact multi-pile chip stacks that reflected blind deductions (host `990`, player `980`)
+  - computed style checks confirmed skeuomorphic rendering (`borderRadius=999px`, gradient chip background, pile animation `chip-stack-rise`)
+  - responsive checks confirmed chip stacks remained visible in compact and desktop viewport sizes
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
+- Feature-list immutability validator was not applicable because no `passes` flip was performed.

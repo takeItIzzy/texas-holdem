@@ -318,6 +318,157 @@ button[disabled] {
 .table-row strong {
   color: #dcf8e9;
 }
+.table-row--pot {
+  align-items: flex-end;
+}
+.table-pot-visual {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 0.46rem;
+}
+.table-pot-visual > strong {
+  font-size: 1rem;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.36);
+}
+.chip-stack-shell {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 0.26rem;
+  min-height: 2.34rem;
+}
+.chip-stack-shell--pot {
+  min-width: 4.2rem;
+  justify-content: flex-end;
+}
+.chip-stack-shell--compact {
+  min-height: 1.7rem;
+}
+.chip-pile {
+  --chip-size: 1.12rem;
+  --chip-thickness: 0.32rem;
+  --chip-step: 0.22rem;
+  --chip-top-light: #e3e3e3;
+  --chip-top: #c7c7c7;
+  --chip-edge: #7d7d7d;
+  --chip-ring: rgba(255, 255, 255, 0.68);
+  --chip-stripe: rgba(250, 250, 250, 0.92);
+  position: relative;
+  width: var(--chip-size);
+  height: calc(var(--chip-thickness) + ((var(--chip-visible-count, 1) - 1) * var(--chip-step)) + 0.85rem);
+  animation: chip-stack-rise 380ms ease-out both;
+  animation-delay: var(--pile-delay-ms, 0ms);
+}
+.chip-stack-shell--compact .chip-pile {
+  --chip-size: 0.94rem;
+  --chip-thickness: 0.28rem;
+  --chip-step: 0.18rem;
+}
+.chip-pile__chip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--chip-index, 0) * var(--chip-step));
+  transform: translateX(-50%);
+  width: var(--chip-size);
+  height: var(--chip-thickness);
+  border-radius: 999px;
+  border: 1px solid rgba(24, 14, 8, 0.45);
+  background: linear-gradient(180deg, var(--chip-top-light) 0%, var(--chip-top) 42%, var(--chip-edge) 100%);
+  box-shadow:
+    inset 0 1px 0 var(--chip-ring),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+    0 1px 2px rgba(0, 0, 0, 0.42);
+}
+.chip-pile__chip::before {
+  content: "";
+  position: absolute;
+  inset: 1px 18%;
+  border-radius: 999px;
+  border-top: 1px solid rgba(255, 255, 255, 0.62);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.2);
+}
+.chip-pile__chip::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 58%;
+  height: 38%;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  border: 1px solid var(--chip-stripe);
+  opacity: 0.76;
+}
+.chip-pile__count {
+  position: absolute;
+  left: 50%;
+  bottom: calc((var(--chip-visible-count, 1) * var(--chip-step)) + 0.22rem);
+  transform: translateX(-50%);
+  font-size: 0.5rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: #f7e9cc;
+  padding: 0.08rem 0.22rem;
+  border-radius: 999px;
+  background: rgba(14, 10, 8, 0.58);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  white-space: nowrap;
+}
+.chip-stack-shell--compact .chip-pile__count {
+  font-size: 0.45rem;
+  padding: 0.06rem 0.2rem;
+}
+.chip-stack-empty {
+  align-self: center;
+  color: rgba(236, 250, 244, 0.74);
+  font-size: 0.64rem;
+}
+.chip-pile--obsidian {
+  --chip-top-light: #646874;
+  --chip-top: #424550;
+  --chip-edge: #20222b;
+  --chip-ring: rgba(225, 227, 233, 0.52);
+  --chip-stripe: rgba(242, 203, 116, 0.92);
+}
+.chip-pile--amber {
+  --chip-top-light: #f0c18b;
+  --chip-top: #d89147;
+  --chip-edge: #7b4c24;
+  --chip-ring: rgba(255, 236, 198, 0.72);
+  --chip-stripe: rgba(98, 55, 22, 0.55);
+}
+.chip-pile--emerald {
+  --chip-top-light: #76ce9a;
+  --chip-top: #2d9b63;
+  --chip-edge: #15623d;
+  --chip-ring: rgba(208, 255, 225, 0.74);
+  --chip-stripe: rgba(236, 250, 240, 0.84);
+}
+.chip-pile--ruby {
+  --chip-top-light: #f08692;
+  --chip-top: #d24053;
+  --chip-edge: #7f1f2e;
+  --chip-ring: rgba(255, 220, 223, 0.74);
+  --chip-stripe: rgba(255, 247, 214, 0.82);
+}
+.chip-pile--ivory {
+  --chip-top-light: #fff7dd;
+  --chip-top: #eadab4;
+  --chip-edge: #9f7f52;
+  --chip-ring: rgba(255, 255, 255, 0.86);
+  --chip-stripe: rgba(129, 92, 51, 0.52);
+}
+@keyframes chip-stack-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.25rem) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 .card-strip {
   margin-top: 0.6rem;
   display: flex;
@@ -461,6 +612,9 @@ button[disabled] {
   margin-top: 0.25rem;
   font-size: 0.78rem;
   color: #ddf4e8;
+}
+.seat-chip-stack {
+  margin-top: 0.34rem;
 }
 .seat-card-strip {
   margin-top: 0.38rem;
@@ -639,6 +793,9 @@ body[data-route="room"] .inline-error {
       0 0 18px rgba(255, 231, 174, 0.44);
   }
   .playing-card--deal-flip {
+    animation: none;
+  }
+  .chip-pile {
     animation: none;
   }
 }
@@ -1128,6 +1285,7 @@ ${renderApiBaseScript()}
   const streetValue = document.querySelector('[data-testid="table-street-value"]');
   const turnValue = document.querySelector('[data-testid="table-turn-value"]');
   const potValue = document.querySelector('[data-testid="table-pot-value"]');
+  const potChipStack = document.querySelector('[data-testid="table-pot-chips"]');
   const communityCards = document.querySelector('[data-testid="table-community-cards"]');
   const holeCards = document.querySelector('[data-testid="table-hole-cards"]');
   const seatGrid = document.querySelector('[data-testid="table-seat-grid"]');
@@ -1163,6 +1321,13 @@ ${renderApiBaseScript()}
   const HOST_DIAGNOSTIC_LIMIT = 10;
   const hostDiagnostics = [];
   const cardStripStateByElement = new WeakMap();
+  const CHIP_PILE_MODEL = [
+    { value: 500, tone: "obsidian" },
+    { value: 100, tone: "amber" },
+    { value: 25, tone: "emerald" },
+    { value: 5, tone: "ruby" },
+    { value: 1, tone: "ivory" }
+  ];
 
   const SAFE_ERROR_MESSAGE_BY_CODE = {
     ROOM_NOT_FOUND: "房间不存在，请确认房间码后重试。",
@@ -1340,6 +1505,99 @@ ${renderApiBaseScript()}
     return typeof labelByStreet[street] === "string"
       ? labelByStreet[street]
       : street.replaceAll("-", " ");
+  };
+
+  const normalizeChipAmount = (amount) => {
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+      return 0;
+    }
+    return Math.floor(amount);
+  };
+
+  const buildChipPiles = (amount) => {
+    const normalizedAmount = normalizeChipAmount(amount);
+    if (normalizedAmount <= 0) {
+      return [];
+    }
+
+    let remaining = normalizedAmount;
+    const piles = [];
+
+    for (const pileModel of CHIP_PILE_MODEL) {
+      const chipCount = Math.floor(remaining / pileModel.value);
+      if (chipCount <= 0) {
+        continue;
+      }
+      remaining -= chipCount * pileModel.value;
+      piles.push({
+        tone: pileModel.tone,
+        chipCount,
+        visibleCount: Math.min(chipCount, 10)
+      });
+    }
+
+    if (remaining > 0) {
+      const tailPile = piles[piles.length - 1];
+      if (tailPile) {
+        tailPile.chipCount += remaining;
+      }
+    }
+
+    if (piles.length === 0) {
+      piles.push({
+        tone: "ivory",
+        chipCount: normalizedAmount,
+        visibleCount: Math.min(normalizedAmount, 10)
+      });
+    }
+
+    return piles;
+  };
+
+  const setChipStack = (container, amount, options = {}) => {
+    if (!(container instanceof HTMLElement)) {
+      return;
+    }
+
+    const compact = options && options.compact === true;
+    const normalizedAmount = normalizeChipAmount(amount);
+    const piles = buildChipPiles(normalizedAmount);
+
+    container.innerHTML = "";
+    container.classList.add("chip-stack-shell");
+    container.classList.toggle("chip-stack-shell--compact", compact);
+    container.setAttribute("aria-label", "筹码堆（总筹码 " + String(normalizedAmount) + "）");
+
+    if (piles.length <= 0) {
+      const emptyLabel = document.createElement("span");
+      emptyLabel.className = "chip-stack-empty";
+      emptyLabel.textContent = "无筹码";
+      container.appendChild(emptyLabel);
+      return;
+    }
+
+    for (let pileIndex = 0; pileIndex < piles.length; pileIndex += 1) {
+      const pile = piles[pileIndex];
+      const pileElement = document.createElement("span");
+      pileElement.className = "chip-pile chip-pile--" + pile.tone;
+      pileElement.style.setProperty("--chip-visible-count", String(pile.visibleCount));
+      pileElement.style.setProperty("--pile-delay-ms", String(pileIndex * 55) + "ms");
+
+      for (let chipIndex = 0; chipIndex < pile.visibleCount; chipIndex += 1) {
+        const chip = document.createElement("span");
+        chip.className = "chip-pile__chip";
+        chip.style.setProperty("--chip-index", String(chipIndex));
+        chip.setAttribute("aria-hidden", "true");
+        pileElement.appendChild(chip);
+      }
+
+      const countBadge = document.createElement("span");
+      countBadge.className = "chip-pile__count";
+      countBadge.textContent = "x" + String(pile.chipCount);
+      pileElement.appendChild(countBadge);
+
+      container.appendChild(pileElement);
+    }
   };
 
   const parseCardFace = (card) => {
@@ -1793,6 +2051,11 @@ ${renderApiBaseScript()}
       item.appendChild(head);
       item.appendChild(meta);
 
+      const seatChipStack = document.createElement("div");
+      seatChipStack.className = "chip-stack-shell chip-stack-shell--compact seat-chip-stack";
+      setChipStack(seatChipStack, chips, { compact: true });
+      item.appendChild(seatChipStack);
+
       if (revealSeatHoleCards && typeof entry.playerId === "string") {
         const handViewPlayer = handViewByPlayerId.get(entry.playerId);
         const visibleCards =
@@ -1857,6 +2120,7 @@ ${renderApiBaseScript()}
     if (potValue) {
       const pot = latestRoster && typeof latestRoster.pot === "number" ? latestRoster.pot : 0;
       potValue.textContent = String(pot);
+      setChipStack(potChipStack, pot);
     }
 
     if (turnValue) {
@@ -2933,7 +3197,15 @@ ${renderApiBaseScript()}
           牌桌
           <span class="street-pill" data-testid="table-street-value">大厅</span>
         </h2>
-        <div class="table-row"><span>底池</span> <strong data-testid="table-pot-value">0</strong></div>
+        <div class="table-row table-row--pot">
+          <span>底池</span>
+          <span class="table-pot-visual">
+            <strong data-testid="table-pot-value">0</strong>
+            <span class="chip-stack-shell chip-stack-shell--pot" data-testid="table-pot-chips" aria-label="筹码堆（总筹码 0）">
+              <span class="chip-stack-empty">无筹码</span>
+            </span>
+          </span>
+        </div>
         <div class="table-row"><span>当前行动玩家</span> <strong data-testid="table-turn-value">等待玩家加入</strong></div>
         <div class="table-row"><span>公共牌</span></div>
         <div class="card-strip" data-testid="table-community-cards"></div>
