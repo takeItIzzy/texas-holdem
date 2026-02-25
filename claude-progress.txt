@@ -2522,3 +2522,61 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
 - Feature-list immutability validator was not applicable because no `passes` flip was performed.
+
+# Session 2026-02-25 23:46 CST
+Goal:
+- Fix chip-flight positioning so animation stays table-relative while page scrolls (no viewport-fixed drift).
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: b67a11d3a92265a70c10792bbc4dbf54ba5e75e5
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Changed chip-flight overlay from viewport-fixed to document-absolute positioning:
+  - `.chip-flight-layer` moved from `position: fixed` to `position: absolute`.
+- Added page-coordinate support in center-point helper (`getElementCenterPoint(..., { pageCoordinates: true })`) so flight paths are computed in document coordinates.
+- Added document-dimension synchronization for the flight layer (`getDocumentDimensions`) to keep overlay bounds aligned with current scrollable page size.
+- Updated chip-flight origin/center/pot point sampling to use page coordinates, eliminating scroll-induced drift.
+- Left feature list unchanged (all tracked features already pass; this is a targeted UX bugfix).
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build verification passed
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed (`2 + 39 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed
+- commands: UI e2e fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools scroll-follow verification (`frontend 5273`, `backend 4274`, reduced viewport)
+- key outputs:
+  - forced scrollable room page (`maxScroll=1359`)
+  - during active chip-flight hold near table center, script scrolled page by `60.5px`
+  - token/table-center distance remained stable (`dBefore=25.22px`, `dAfter=18.53px`, drift `-6.69px`), i.e. no viewport-fixed jump proportional to scroll delta
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
+- Feature-list immutability validator was not applicable because no `passes` flip was performed.

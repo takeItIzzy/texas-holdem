@@ -426,11 +426,12 @@ button[disabled] {
   font-size: 0.64rem;
 }
 .chip-flight-layer {
-  position: fixed;
-  inset: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
   pointer-events: none;
   z-index: 9999;
-  overflow: hidden;
+  overflow: visible;
 }
 .chip-flight-token {
   --flight-chip-light: #f0c18b;
@@ -1728,7 +1729,7 @@ ${renderApiBaseScript()}
       });
     });
 
-  const getElementCenterPoint = (element) => {
+  const getElementCenterPoint = (element, options = {}) => {
     if (!(element instanceof HTMLElement)) {
       return null;
     }
@@ -1736,20 +1737,45 @@ ${renderApiBaseScript()}
     if (rect.width <= 0 || rect.height <= 0) {
       return null;
     }
+    const pageCoordinates = options && options.pageCoordinates === true;
+    const offsetX = pageCoordinates ? window.scrollX : 0;
+    const offsetY = pageCoordinates ? window.scrollY : 0;
     return {
-      x: rect.left + rect.width / 2,
-      y: rect.top + rect.height / 2
+      x: rect.left + rect.width / 2 + offsetX,
+      y: rect.top + rect.height / 2 + offsetY
     };
   };
 
+  const getDocumentDimensions = () => {
+    const root = document.documentElement;
+    const body = document.body;
+    const width = Math.max(
+      root ? root.scrollWidth : 0,
+      root ? root.clientWidth : 0,
+      body ? body.scrollWidth : 0,
+      body ? body.clientWidth : 0
+    );
+    const height = Math.max(
+      root ? root.scrollHeight : 0,
+      root ? root.clientHeight : 0,
+      body ? body.scrollHeight : 0,
+      body ? body.clientHeight : 0
+    );
+    return { width, height };
+  };
+
   const ensureChipFlightLayer = () => {
-    if (chipFlightLayer instanceof HTMLElement && chipFlightLayer.isConnected) {
-      return chipFlightLayer;
+    if (!(chipFlightLayer instanceof HTMLElement) || !chipFlightLayer.isConnected) {
+      const layer = document.createElement("div");
+      layer.className = "chip-flight-layer";
+      document.body.appendChild(layer);
+      chipFlightLayer = layer;
     }
-    const layer = document.createElement("div");
-    layer.className = "chip-flight-layer";
-    document.body.appendChild(layer);
-    chipFlightLayer = layer;
+
+    const dimensions = getDocumentDimensions();
+    chipFlightLayer.style.width = String(Math.max(1, dimensions.width)) + "px";
+    chipFlightLayer.style.height = String(Math.max(1, dimensions.height)) + "px";
+
     return chipFlightLayer;
   };
 
@@ -1829,9 +1855,9 @@ ${renderApiBaseScript()}
       sourceSeat instanceof HTMLElement
         ? sourceSeat.querySelector(".seat-chip-stack")
         : null;
-    const sourcePoint = getElementCenterPoint(sourceChipStack);
-    const tableCenterPoint = getElementCenterPoint(tableCard);
-    const potPoint = getElementCenterPoint(potChipStack);
+    const sourcePoint = getElementCenterPoint(sourceChipStack, { pageCoordinates: true });
+    const tableCenterPoint = getElementCenterPoint(tableCard, { pageCoordinates: true });
+    const potPoint = getElementCenterPoint(potChipStack, { pageCoordinates: true });
     if (!sourcePoint || !tableCenterPoint || !potPoint) {
       return;
     }
