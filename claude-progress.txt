@@ -1996,3 +1996,57 @@ Next candidate features:
 Open risks/blockers:
 - Existing long-running local dev processes on ports 5173/4174 required isolated verification ports for this session.
 - Feature-list immutability validator was not applicable because no `passes` flip was performed.
+
+# Session 2026-02-25 19:15 CST
+Goal:
+- Optimize room UI action bar feedback: when it is the current player's turn, make the action bar border highlight and pulse.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 2c869350461bee02ae1f0ff14305b38c8b38d850
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Added `.action-card--active-turn` style and `@keyframes action-card-turn-pulse` to provide a pulsing highlighted border around the action bar.
+- Added `prefers-reduced-motion` fallback so the highlight remains visible without pulsing when reduced motion is enabled.
+- Wired action-bar highlight state to gameplay turn logic by toggling the active class in `syncActionControls()`.
+- Kept highlight scoped to actionable turns only (`canAct === true`) so non-turn, disabled, and waiting states do not animate.
+- Left `feature_list.json` unchanged (all features already `passes=true`; this session is a UI polish hotfix).
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (2/2)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build verification passed
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+- commands: UI e2e fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp e2e on isolated ports (`frontend 5273`, `backend 4274`)
+- key outputs:
+  - host created room `106167`; second player joined successfully
+  - after host started game, host page had `action-card action-card--active-turn`, computed `animationName=action-card-turn-pulse`, and turn value `Host`
+  - at the same moment, player page stayed `action-card` only with `animationName=none`
+  - after host `call`, turn moved to `Player`; host page class cleared to `action-card` with `animationName=none`
+  - player page then switched to `action-card action-card--active-turn` with `animationName=action-card-turn-pulse`
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
