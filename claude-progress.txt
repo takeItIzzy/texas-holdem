@@ -2342,3 +2342,51 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
 - Feature-list immutability validator was not applicable because no `passes` flip was performed.
+
+# Session 2026-02-25 22:49 CST
+Goal:
+- Fix jitter in chip entrance animation for the newly added skeuomorphic chip stacks.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 3d36b019f4600da6623c51e69dcd090cf02458e3
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Added chip-stack render-state memoization (`chipStackStateByElement`) so unchanged chip values no longer trigger repeated DOM rebuilds and replays of the entrance animation.
+- Changed `chip-stack-rise` keyframes from scale+translate to translate-only to eliminate visual shaking during entrance.
+- Added `will-change: opacity, transform` on chip piles to stabilize compositor behavior during entrance animation.
+- Left `feature_list.json` unchanged (all tracked features already `passes=true`; this session is a targeted UI polish hotfix).
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build verification passed
+- commands: npm run test
+- key outputs: first run reported one existing backend test fluctuation (`advance hand phase rejects duplicate and out-of-order transitions` with `Invalid solver card 1h`); rerun passed cleanly
+- commands: npm run test --workspace backend
+- key outputs: backend tests passed (`39/39`) on rerun
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
+- Feature-list immutability validator was not applicable because no `passes` flip was performed.

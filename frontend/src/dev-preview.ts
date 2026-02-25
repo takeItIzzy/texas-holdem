@@ -358,6 +358,7 @@ button[disabled] {
   height: calc(var(--chip-thickness) + ((var(--chip-visible-count, 1) - 1) * var(--chip-step)) + 0.85rem);
   animation: chip-stack-rise 380ms ease-out both;
   animation-delay: var(--pile-delay-ms, 0ms);
+  will-change: opacity, transform;
 }
 .chip-stack-shell--compact .chip-pile {
   --chip-size: 0.94rem;
@@ -462,11 +463,11 @@ button[disabled] {
 @keyframes chip-stack-rise {
   from {
     opacity: 0;
-    transform: translateY(0.25rem) scale(0.94);
+    transform: translateY(0.18rem);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 .card-strip {
@@ -1321,6 +1322,7 @@ ${renderApiBaseScript()}
   const HOST_DIAGNOSTIC_LIMIT = 10;
   const hostDiagnostics = [];
   const cardStripStateByElement = new WeakMap();
+  const chipStackStateByElement = new WeakMap();
   const CHIP_PILE_MODEL = [
     { value: 500, tone: "obsidian" },
     { value: 100, tone: "amber" },
@@ -1562,6 +1564,19 @@ ${renderApiBaseScript()}
     const compact = options && options.compact === true;
     const normalizedAmount = normalizeChipAmount(amount);
     const piles = buildChipPiles(normalizedAmount);
+    const pileSignature = piles
+      .map((pile) => pile.tone + ":" + String(pile.chipCount))
+      .join("|");
+    const nextSignature =
+      (compact ? "compact" : "regular") +
+      "|" +
+      String(normalizedAmount) +
+      "|" +
+      pileSignature;
+    const previousState = chipStackStateByElement.get(container);
+    if (previousState && previousState.signature === nextSignature) {
+      return;
+    }
 
     container.innerHTML = "";
     container.classList.add("chip-stack-shell");
@@ -1573,6 +1588,7 @@ ${renderApiBaseScript()}
       emptyLabel.className = "chip-stack-empty";
       emptyLabel.textContent = "无筹码";
       container.appendChild(emptyLabel);
+      chipStackStateByElement.set(container, { signature: nextSignature });
       return;
     }
 
@@ -1598,6 +1614,8 @@ ${renderApiBaseScript()}
 
       container.appendChild(pileElement);
     }
+
+    chipStackStateByElement.set(container, { signature: nextSignature });
   };
 
   const parseCardFace = (card) => {
