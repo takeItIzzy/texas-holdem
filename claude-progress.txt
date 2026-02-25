@@ -2101,3 +2101,61 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev checks.
 - Feature-list immutability validator was not applicable because no `passes` flip was performed.
+
+# Session 2026-02-25 20:52 CST
+Goal:
+- Optimize active-turn UI feedback: when it is the current player's turn, highlight the poker table in sync with the action bar pulse.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 0ba8fd85705ed88fe46a6afefa0324d149f27fff
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Added table highlight animation styles (`table-card--active-turn`, `@keyframes table-card-turn-pulse`) and matched reduced-motion fallback styling.
+- Wired active-turn state to both action bar and table card by replacing single-target highlight helper with shared `setTurnHighlights()`.
+- Kept highlight gating unchanged: highlight only when `canAct === true`, so waiting/disabled/non-turn states do not pulse.
+- Left `feature_list.json` unchanged (all features already `passes=true`; this session is a UI polish hotfix).
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build verification passed
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+- commands: UI e2e fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp e2e on isolated localhost ports (`frontend 5273`, `backend 4274`)
+- key outputs:
+  - host created room `992006`; second player joined successfully
+  - host turn after game start: `action-card action-card--active-turn` and `table-card table-card--active-turn`; computed animations `action-card-turn-pulse` + `table-card-turn-pulse`
+  - non-acting player at same moment: `action-card` + `table-card`, both `animationName=none`
+  - after host `call`, turn moved to player; host highlights cleared (both cards no active class / no animation)
+  - player page then switched to active classes on both cards with both pulse animations enabled
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed (`2 + 38 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
+- Feature-list immutability validator was not applicable because no `passes` flip was performed.

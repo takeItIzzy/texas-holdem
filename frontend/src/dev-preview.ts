@@ -261,6 +261,31 @@ button[disabled] {
     0 12px 26px rgba(13, 8, 5, 0.38);
   overflow: hidden;
 }
+@keyframes table-card-turn-pulse {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 0 0 2px rgba(222, 196, 150, 0.2),
+      inset 0 22px 34px rgba(255, 255, 255, 0.07),
+      inset 0 -24px 30px rgba(0, 0, 0, 0.24),
+      0 12px 26px rgba(13, 8, 5, 0.38),
+      0 0 0 1px rgba(251, 227, 158, 0.6),
+      0 0 20px rgba(251, 227, 158, 0.32);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 2px rgba(222, 196, 150, 0.2),
+      inset 0 22px 34px rgba(255, 255, 255, 0.07),
+      inset 0 -24px 30px rgba(0, 0, 0, 0.24),
+      0 12px 26px rgba(13, 8, 5, 0.38),
+      0 0 0 2px rgba(255, 237, 191, 0.94),
+      0 0 30px rgba(255, 237, 191, 0.55);
+  }
+}
+.table-card--active-turn {
+  border-color: #f8d88c;
+  animation: table-card-turn-pulse 1.1s ease-in-out infinite;
+}
 .table-card::before {
   content: "";
   position: absolute;
@@ -574,6 +599,16 @@ body[data-route="room"] .inline-error {
   color: #7f2222;
 }
 @media (prefers-reduced-motion: reduce) {
+  .table-card--active-turn {
+    animation: none;
+    box-shadow:
+      inset 0 0 0 2px rgba(222, 196, 150, 0.2),
+      inset 0 22px 34px rgba(255, 255, 255, 0.07),
+      inset 0 -24px 30px rgba(0, 0, 0, 0.24),
+      0 12px 26px rgba(13, 8, 5, 0.38),
+      0 0 0 2px rgba(255, 237, 191, 0.94),
+      0 0 22px rgba(255, 237, 191, 0.5);
+  }
   .action-card--active-turn {
     animation: none;
     box-shadow:
@@ -1073,6 +1108,7 @@ ${renderApiBaseScript()}
   const communityCards = document.querySelector('[data-testid="table-community-cards"]');
   const holeCards = document.querySelector('[data-testid="table-hole-cards"]');
   const seatGrid = document.querySelector('[data-testid="table-seat-grid"]');
+  const tableCard = document.querySelector('[data-testid="inhand-table-card"]');
   const actionBarCard = document.querySelector('[data-testid="action-bar-card"]');
   const actionHelp = document.querySelector('[data-testid="action-bar-help"]');
   const actionAmountInput = document.querySelector('[data-testid="action-amount-input"]');
@@ -1845,7 +1881,10 @@ ${renderApiBaseScript()}
     return parsed;
   };
 
-  const setActionBarTurnHighlight = (enabled) => {
+  const setTurnHighlights = (enabled) => {
+    if (tableCard instanceof HTMLElement) {
+      tableCard.classList.toggle("table-card--active-turn", enabled);
+    }
     if (!(actionBarCard instanceof HTMLElement)) {
       return;
     }
@@ -1864,7 +1903,7 @@ ${renderApiBaseScript()}
       }
     };
 
-    setActionBarTurnHighlight(false);
+    setTurnHighlights(false);
 
     if (roomClosed || actionInFlight || !latestRoster) {
       disableActionControls(true);
@@ -1923,7 +1962,7 @@ ${renderApiBaseScript()}
       typeof latestRoster.actingPlayerId === "string" && latestRoster.actingPlayerId === activePlayerId;
     const canAct =
       isActorsTurn && self.isConnected !== false && self.hasFolded !== true && self.isAllIn !== true;
-    setActionBarTurnHighlight(canAct);
+    setTurnHighlights(canAct);
 
     const minimumBetTarget = Math.max(minimumRaiseAmount, 1);
     const maximumTarget = currentBet + chips;
