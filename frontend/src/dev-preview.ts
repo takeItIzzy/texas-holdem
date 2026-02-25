@@ -342,7 +342,7 @@ button[disabled] {
   backface-visibility: hidden;
 }
 .playing-card--deal-flip {
-  animation: playing-card-deal-flip 460ms cubic-bezier(0.2, 0.72, 0.24, 1) both;
+  animation: playing-card-deal-flip 920ms cubic-bezier(0.2, 0.72, 0.24, 1) both;
   animation-delay: var(--deal-delay-ms, 0ms);
   will-change: transform, opacity;
 }
@@ -1455,25 +1455,27 @@ ${renderApiBaseScript()}
       options && typeof options.dealStaggerMs === "number"
         ? Math.max(0, Math.floor(options.dealStaggerMs))
         : 70;
-    const nowMs = Date.now();
     const previousState = cardStripStateByElement.get(container) || {
       faceCards: [],
-      hiddenCount: 0,
-      activeDeals: {}
+      hiddenCount: 0
     };
-    const previousDeals =
-      previousState.activeDeals && typeof previousState.activeDeals === "object"
-        ? previousState.activeDeals
-        : {};
-    const nextDeals = {};
+    const hasSameCardCount = previousState.faceCards.length === normalizedCards.length;
+    const hasSameCards =
+      hasSameCardCount &&
+      previousState.faceCards.every((entry, index) => entry === normalizedCards[index]);
+    const hasSameHiddenCount = previousState.hiddenCount === normalizedHiddenCount;
+
+    if (hasSameCards && hasSameHiddenCount) {
+      return;
+    }
+
     container.innerHTML = "";
 
     if (normalizedCards.length === 0 && normalizedHiddenCount <= 0) {
       container.appendChild(createEmptyCardElement());
       cardStripStateByElement.set(container, {
         faceCards: [],
-        hiddenCount: 0,
-        activeDeals: {}
+        hiddenCount: 0
       });
       return;
     }
@@ -1483,34 +1485,15 @@ ${renderApiBaseScript()}
       const card = normalizedCards[index];
       const token = createFaceCardElement(card);
       const previousCard = previousState.faceCards[index];
-      const dealKey = String(index) + ":" + card;
-      const previousDeal = previousDeals[dealKey];
-      const hasActiveDeal =
-        previousDeal &&
-        typeof previousDeal === "object" &&
-        typeof previousDeal.expiresAtMs === "number" &&
-        previousDeal.expiresAtMs > nowMs;
       const shouldAnimate = animateNewFaceCards && previousCard !== card;
-      if (shouldAnimate || hasActiveDeal) {
-        let dealDelayMs = 0;
-        if (shouldAnimate) {
-          dealDelayMs = revealedCardCount * dealStaggerMs;
-          revealedCardCount += 1;
-        } else if (
-          typeof previousDeal.delayMs === "number" &&
-          Number.isFinite(previousDeal.delayMs)
-        ) {
-          dealDelayMs = Math.max(0, Math.floor(previousDeal.delayMs));
-        }
+      if (shouldAnimate) {
+        const dealDelayMs = revealedCardCount * dealStaggerMs;
         token.classList.add("playing-card--deal-flip");
         token.style.setProperty(
           "--deal-delay-ms",
           String(dealDelayMs) + "ms"
         );
-        nextDeals[dealKey] = {
-          delayMs: dealDelayMs,
-          expiresAtMs: nowMs + 700 + dealDelayMs
-        };
+        revealedCardCount += 1;
       }
       container.appendChild(token);
     }
@@ -1521,8 +1504,7 @@ ${renderApiBaseScript()}
 
     cardStripStateByElement.set(container, {
       faceCards: normalizedCards.slice(),
-      hiddenCount: normalizedHiddenCount,
-      activeDeals: nextDeals
+      hiddenCount: normalizedHiddenCount
     });
   };
 
@@ -1903,7 +1885,7 @@ ${renderApiBaseScript()}
       : [];
     setCardStrip(communityCards, community, 0, {
       animateNewFaceCards: true,
-      dealStaggerMs: 70
+      dealStaggerMs: 140
     });
 
     if (
@@ -1913,7 +1895,7 @@ ${renderApiBaseScript()}
     ) {
       setCardStrip(holeCards, latestHandView.holeCards, 0, {
         animateNewFaceCards: true,
-        dealStaggerMs: 90
+        dealStaggerMs: 180
       });
     } else if (latestRoster && latestRoster.roomStatus === "in-hand") {
       setCardStrip(holeCards, [], 2);
