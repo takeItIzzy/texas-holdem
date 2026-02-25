@@ -338,6 +338,26 @@ button[disabled] {
     0 8px 16px rgba(8, 12, 10, 0.38);
   overflow: hidden;
   font-family: "Times New Roman", "Georgia", serif;
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+}
+.playing-card--deal-flip {
+  animation: playing-card-deal-flip 460ms cubic-bezier(0.2, 0.72, 0.24, 1) both;
+  animation-delay: var(--deal-delay-ms, 0ms);
+  will-change: transform, opacity;
+}
+@keyframes playing-card-deal-flip {
+  0% {
+    opacity: 0;
+    transform: perspective(680px) translateY(-0.62rem) rotateY(-88deg) scale(0.94);
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(680px) translateY(0) rotateY(0deg) scale(1);
+  }
 }
 .playing-card--red {
   color: #c6253f;
@@ -617,6 +637,9 @@ body[data-route="room"] .inline-error {
       0 10px 20px rgba(17, 11, 7, 0.2),
       0 0 0 2px rgba(255, 231, 174, 0.92),
       0 0 18px rgba(255, 231, 174, 0.44);
+  }
+  .playing-card--deal-flip {
+    animation: none;
   }
 }
 @media (min-width: 640px) {
@@ -1139,6 +1162,7 @@ ${renderApiBaseScript()}
   let currentRoomStatus = "waiting";
   const HOST_DIAGNOSTIC_LIMIT = 10;
   const hostDiagnostics = [];
+  const cardStripStateByElement = new WeakMap();
 
   const SAFE_ERROR_MESSAGE_BY_CODE = {
     ROOM_NOT_FOUND: "房间不存在，请确认房间码后重试。",
@@ -1414,28 +1438,92 @@ ${renderApiBaseScript()}
     return token;
   };
 
-  const setCardStrip = (container, cards, hiddenCount) => {
+  const setCardStrip = (container, cards, hiddenCount, options = {}) => {
     if (!(container instanceof HTMLElement)) {
       return;
     }
-    container.innerHTML = "";
 
     const normalizedCards = Array.isArray(cards)
       ? cards.filter((entry) => typeof entry === "string")
       : [];
+    const normalizedHiddenCount =
+      typeof hiddenCount === "number" && hiddenCount > 0
+        ? Math.floor(hiddenCount)
+        : 0;
+    const animateNewFaceCards = options && options.animateNewFaceCards === true;
+    const dealStaggerMs =
+      options && typeof options.dealStaggerMs === "number"
+        ? Math.max(0, Math.floor(options.dealStaggerMs))
+        : 70;
+    const nowMs = Date.now();
+    const previousState = cardStripStateByElement.get(container) || {
+      faceCards: [],
+      hiddenCount: 0,
+      activeDeals: {}
+    };
+    const previousDeals =
+      previousState.activeDeals && typeof previousState.activeDeals === "object"
+        ? previousState.activeDeals
+        : {};
+    const nextDeals = {};
+    container.innerHTML = "";
 
-    if (normalizedCards.length === 0 && hiddenCount <= 0) {
+    if (normalizedCards.length === 0 && normalizedHiddenCount <= 0) {
       container.appendChild(createEmptyCardElement());
+      cardStripStateByElement.set(container, {
+        faceCards: [],
+        hiddenCount: 0,
+        activeDeals: {}
+      });
       return;
     }
 
-    for (const card of normalizedCards) {
-      container.appendChild(createFaceCardElement(card));
+    let revealedCardCount = 0;
+    for (let index = 0; index < normalizedCards.length; index += 1) {
+      const card = normalizedCards[index];
+      const token = createFaceCardElement(card);
+      const previousCard = previousState.faceCards[index];
+      const dealKey = String(index) + ":" + card;
+      const previousDeal = previousDeals[dealKey];
+      const hasActiveDeal =
+        previousDeal &&
+        typeof previousDeal === "object" &&
+        typeof previousDeal.expiresAtMs === "number" &&
+        previousDeal.expiresAtMs > nowMs;
+      const shouldAnimate = animateNewFaceCards && previousCard !== card;
+      if (shouldAnimate || hasActiveDeal) {
+        let dealDelayMs = 0;
+        if (shouldAnimate) {
+          dealDelayMs = revealedCardCount * dealStaggerMs;
+          revealedCardCount += 1;
+        } else if (
+          typeof previousDeal.delayMs === "number" &&
+          Number.isFinite(previousDeal.delayMs)
+        ) {
+          dealDelayMs = Math.max(0, Math.floor(previousDeal.delayMs));
+        }
+        token.classList.add("playing-card--deal-flip");
+        token.style.setProperty(
+          "--deal-delay-ms",
+          String(dealDelayMs) + "ms"
+        );
+        nextDeals[dealKey] = {
+          delayMs: dealDelayMs,
+          expiresAtMs: nowMs + 700 + dealDelayMs
+        };
+      }
+      container.appendChild(token);
     }
 
-    for (let index = 0; index < hiddenCount; index += 1) {
+    for (let index = 0; index < normalizedHiddenCount; index += 1) {
       container.appendChild(createHiddenCardElement());
     }
+
+    cardStripStateByElement.set(container, {
+      faceCards: normalizedCards.slice(),
+      hiddenCount: normalizedHiddenCount,
+      activeDeals: nextDeals
+    });
   };
 
   const setRoleLabel = () => {
@@ -1813,14 +1901,20 @@ ${renderApiBaseScript()}
     const community = latestRoster && Array.isArray(latestRoster.communityCards)
       ? latestRoster.communityCards
       : [];
-    setCardStrip(communityCards, community, 0);
+    setCardStrip(communityCards, community, 0, {
+      animateNewFaceCards: true,
+      dealStaggerMs: 70
+    });
 
     if (
       latestHandView &&
       Array.isArray(latestHandView.holeCards) &&
       (latestRoster && latestRoster.roomStatus === "in-hand")
     ) {
-      setCardStrip(holeCards, latestHandView.holeCards, 0);
+      setCardStrip(holeCards, latestHandView.holeCards, 0, {
+        animateNewFaceCards: true,
+        dealStaggerMs: 90
+      });
     } else if (latestRoster && latestRoster.roomStatus === "in-hand") {
       setCardStrip(holeCards, [], 2);
     } else {

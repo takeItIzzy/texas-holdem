@@ -2159,3 +2159,63 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
 - Feature-list immutability validator was not applicable because no `passes` flip was performed.
+
+# Session 2026-02-25 21:17 CST
+Goal:
+- Add visible deal/flip animation for private hole cards and community cards so card reveals are animated instead of instant redraws.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 0c2d2e366e9d86a2530c649e1d7a353d2374bcca
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Added card reveal animation styles (`.playing-card--deal-flip` and `@keyframes playing-card-deal-flip`) plus reduced-motion fallback disabling this animation.
+- Extended room-page card rendering to support optional per-strip deal animation configuration.
+- Added per-container render state tracking with short-lived active-deal retention so fast follow-up rerenders do not cancel reveal animations before they can paint.
+- Enabled animation mode only for:
+  - table community cards
+  - current player's hole cards
+- Left seat-card reveal rendering unchanged.
+- Left `feature_list.json` unchanged because all tracked features are already `passes=true`; this session is a targeted UI hotfix.
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: frontend workspace build checks passed
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed (`2 + 38 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+- commands: UI e2e fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp e2e on isolated localhost ports (`frontend 5273`, `backend 4274`)
+- key outputs:
+  - preflop right after hand start: host hole card node included `playing-card--deal-flip`; computed `animationName=playing-card-deal-flip`
+  - flop reveal: all 3 community cards carried `playing-card--deal-flip`; computed animation names all `playing-card-deal-flip`
+  - turn reveal: only the newly added 4th community card carried `playing-card--deal-flip`; first 3 cards had `animationName=none`
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
+- Feature-list immutability validator was not applicable because no `passes` flip was performed.
