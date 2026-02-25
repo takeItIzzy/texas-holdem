@@ -2219,3 +2219,65 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
 - Feature-list immutability validator was not applicable because no `passes` flip was performed.
+
+# Session 2026-02-25 22:05 CST
+Goal:
+- Fix heads-up restart regression: when one player wins all chips, loser side should not hit hole-card load failure and host should be able to start the next hand.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: b487a45cb9f80613d5c3fef3f2f6a69087f3b595
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/test/room-store.test.ts
+  - claude-progress.txt
+
+Work completed:
+- Added stable room buy-in tracking in backend room record (`buyInChips`) and reused it consistently for seat reuse/new joins.
+- Added heads-up rematch recovery in `settleShowdownForHandCompletion`:
+  - when exactly two seated players were both connected before settlement,
+  - and at least one player would be busted to `0` chips,
+  - auto-reset both stacks to room buy-in chips and keep both connected for immediate restart.
+- Preserved existing 3+ player elimination semantics (zero-chip players still bust/disconnect outside this strict heads-up rematch case).
+- Added backend regression test `heads-up complete auto-resets both stacks after bust so game can restart` to lock expected behavior.
+- Left `feature_list.json` unchanged (all tracked features are already `passes=true`; this was a regression hotfix session).
+
+Verification evidence:
+- commands: npm run test --workspace backend
+- key outputs: backend suite passed (`39` tests), including new heads-up restart regression case.
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed (`2 + 39 + 2`).
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed.
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen ...`; rerun with escalation succeeded (`baseline smoke passed`).
+- commands: UI e2e tool fallback order attempted
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp e2e on isolated localhost ports (`frontend 5273`, `backend 4274`)
+- key outputs:
+  - host + player entered same room, started hand, both all-in to showdown
+  - reconnect snapshot at `street=complete` showed `showdownSummary.totalPayoutByPlayerId` awarded full `2000` to one side (confirmed bust scenario occurred)
+  - after complete, both seats auto-restored to `1000` chips and remained connected (`playerCount=2`)
+  - player page did not show hole-card load errors (`无法加载你的底牌` / `无法刷新底牌信息` absent)
+  - host page showed enabled `开始下一手`, click succeeded and table advanced to new `preflop` hand.
+
+Files changed:
+- backend/src/room-store.ts
+- backend/test/room-store.test.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
+- Feature-list immutability validator was not applicable because no `passes` flip was performed.

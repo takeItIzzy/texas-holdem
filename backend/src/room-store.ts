@@ -17,6 +17,7 @@ const DISPLAY_NAME_ALLOWED_PATTERN = /^[\p{L}\p{N} ._'-]+$/u;
 const MAX_PLAYERS_PER_ROOM = 9;
 const MIN_PLAYERS_TO_START = 2;
 const MIN_BLIND_VALUE = 1;
+const DEFAULT_BUY_IN_CHIPS = 1000;
 const PRIVATE_CARDS_PER_PLAYER = 2;
 const FLOP_CARD_COUNT = 3;
 const TURN_OR_RIVER_CARD_COUNT = 1;
@@ -357,6 +358,7 @@ export interface RoomRecord {
   roomCode: string;
   hostPlayerId: string;
   hostDisplayName: string;
+  buyInChips: number;
   createdAtMs: number;
   lastActivityAtMs: number;
   lastEmptyAtMs: number | null;
@@ -933,6 +935,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       roomCode,
       hostPlayerId,
       hostDisplayName: normalizedDisplayName,
+      buyInChips: state.players[0]?.chips ?? DEFAULT_BUY_IN_CHIPS,
       createdAtMs,
       lastActivityAtMs: createdAtMs,
       lastEmptyAtMs: null,
@@ -995,7 +998,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       joinedPlayerId = nextPlayerId();
       reusableSeat.playerId = joinedPlayerId;
       reusableSeat.displayName = normalizedDisplayName;
-      reusableSeat.chips = room.state.players[0]?.chips ?? 1000;
+      reusableSeat.chips = room.buyInChips;
       reusableSeat.hasFolded = false;
       reusableSeat.isAllIn = false;
       reusableSeat.isConnected = true;
@@ -1006,7 +1009,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
         playerId: joinedPlayerId,
         displayName: normalizedDisplayName,
         seatIndex: room.state.players.length,
-        chips: room.state.players[0]?.chips ?? 1000,
+        chips: room.buyInChips,
         hasFolded: false,
         isAllIn: false,
         isConnected: true
@@ -1609,6 +1612,10 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       );
     }
 
+    const connectedBeforeSettlement = new Set(
+      room.state.players.filter((player) => player.isConnected).map((player) => player.playerId)
+    );
+
     for (const player of room.state.players) {
       const payout = showdownSummary.totalPayoutByPlayerId[player.playerId] ?? 0;
       player.chips += payout;
@@ -1623,6 +1630,21 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
 
       player.hasFolded = false;
       player.isAllIn = false;
+    }
+
+    const shouldResetHeadsUpAfterBust =
+      room.state.players.length === 2 &&
+      connectedBeforeSettlement.size === 2 &&
+      room.state.players.every((player) => connectedBeforeSettlement.has(player.playerId)) &&
+      room.state.players.some((player) => player.chips === 0);
+
+    if (shouldResetHeadsUpAfterBust) {
+      for (const player of room.state.players) {
+        player.chips = room.buyInChips;
+        player.isConnected = true;
+        player.hasFolded = false;
+        player.isAllIn = false;
+      }
     }
 
     ensureConnectedHost(room);
