@@ -2650,9 +2650,14 @@ ${renderApiBaseScript()}
     winnerFireworksStop = startWinnerFireworks(fireworksCanvas) || null;
     lastWinnerCelebrationKey = celebrationKey;
 
-    window.requestAnimationFrame(() => {
+    const revealLayer = () => {
+      if (winnerCelebrationLayer !== layer) {
+        return;
+      }
       layer.classList.add("winner-celebration--visible");
-    });
+    };
+    window.requestAnimationFrame(revealLayer);
+    window.setTimeout(revealLayer, 64);
 
     winnerCelebrationTimeoutId = window.setTimeout(() => {
       if (!(winnerCelebrationLayer instanceof HTMLElement)) {

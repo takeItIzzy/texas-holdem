@@ -2863,3 +2863,72 @@ Session addendum 2:
   - npm run test: pass (shared 2, backend 41, frontend 2)
   - npm run build: pass
   - bash init.sh: pass（提权）
+
+# Session 2026-02-26 17:46 CST (winner-celebration visibility fallback)
+Goal:
+- 验证“赢家通吃”全屏动画在一人赢走全部筹码时是否正常播放。
+- 若存在不稳定触发，修复并回归验证。
+
+Current baseline check:
+- init.sh: pass（提权）
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 08ba173ea63b34c9d2ced9a0e3e838d7fe48c6e0
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- 复现并确认边界问题：
+  - 在赢家通吃场景下，庆祝层创建正常，但可见态依赖 `requestAnimationFrame`。
+  - 当页面非前台（浏览器后台 tab）时，`winner-celebration--visible` 可能未及时添加，导致动画“看起来没播放”。
+- 修复 `showWinnerCelebration` 显示触发机制：
+  - 保留 `requestAnimationFrame(revealLayer)`。
+  - 新增 `setTimeout(revealLayer, 64)` 兜底，确保非前台调度场景下也能进入可见态。
+
+Verification evidence:
+- commands: UI e2e tool fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp two-client winner-takes-all flow (room `858421`)
+- key outputs:
+  - host: create room, player join, preflop all-in/call, resolve showdown, complete hand
+  - completion entered cannot-continue state (`restartModalVisible=true`, `重开确认进度：0/2`)
+  - host probe after completion:
+    - `lastWinnerName="PlayerFix"`
+    - `visibleCount=6` (曾进入可见态)
+    - `lastVisibleAt` captured
+  - player probe after completion (background tab in same browser context):
+    - `lastWinnerName="PlayerFix"`
+    - `visibleCount=1` (修复后成功进入可见态)
+    - `lastVisibleAt` captured
+- commands: npm run test --workspace frontend
+- key outputs: pass (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: pass
+- commands: npm run test
+- key outputs: shared/backend/frontend all pass (`2 + 41 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all pass
+- commands: bash init.sh
+- key outputs: baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --self-check
+- key outputs: pass
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-026
+- key outputs: failed with `Expected exactly one passes change (false -> true), but found 0`（本次为维护修复会话，未执行 feature pass flip）
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none（`feature_list.json` 当前全部 `passes=true`）
+
+Open risks/blockers:
+- 沙箱端口绑定限制仍要求提权运行基线/dev/e2e。
