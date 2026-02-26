@@ -2630,3 +2630,65 @@ Next candidate features:
 Open risks/blockers:
 - Required UI browser automation could not complete in this session because `chrome-devtools-mcp` transport became unavailable after process cleanup.
 - Local port binding in this sandbox still requires elevation for baseline/dev checks.
+
+# Session 2026-02-26 00:23 CST
+Goal:
+- Fix chip-stack flicker during player actions in room UI.
+
+Current baseline check:
+- init.sh: pass (required elevated run for local port bind in this sandbox)
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: d757ca0fa38c6df3b23ed9c21f6b076113bfa680
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- Root cause: roster updates rebuild seat stack DOM on each action, replaying chip pile entrance animation and causing visible flicker.
+- Added stable stack identity support to `setChipStack` via `options.stackId` and in-memory `chipStackSignatureById` tracking.
+- Changed stack animation behavior to run only on first render per stable stack id; subsequent action-driven updates render without rise animation.
+- Added `.chip-pile--no-rise` CSS override (`animation: none`) and applied it when a stack was previously rendered.
+- Wired stable IDs for seat stacks (`seat:<playerId>` or seat-index fallback) and pot stack (`pot-main`) so both player and pot piles stop re-flashing on action updates.
+- Left `feature_list.json` unchanged (all tracked features already `passes=true`; this is a targeted UI bugfix).
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build verification passed
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed (`2 + 39 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed
+- commands: UI e2e tool fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp action-flow verification (`frontend 5173`, `backend 4174`)
+- key outputs:
+  - created room `852074`, joined second player, started hand to `in-hand` / `preflop`
+  - executed host `call` action (`eventType=action`, `changedPlayerId=host-8dbf8851` in backend logs)
+  - sampled chip-pile animation state before and after action on both clients
+  - before action: `total=10`, `noRise=10`, `animatingClassCount=0`, `animationNames=["none"]`
+  - after action (host): `total=10`, `noRise=10`, `animatingClassCount=0`, `seatAnimatingClassCount=0`, `potAnimatingClassCount=0`, `animationNames=["none"]`
+  - after action (other player client): `total=10`, `noRise=10`, `animatingClassCount=0`, `animationNames=["none"]`
+  - confirms no chip-stack entrance animation replay/flicker during action updates
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
+- Feature-list immutability validator is not applicable for this maintenance bugfix session because no `passes` flip was performed.

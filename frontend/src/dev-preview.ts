@@ -360,6 +360,10 @@ button[disabled] {
   animation-delay: var(--pile-delay-ms, 0ms);
   will-change: opacity, transform;
 }
+.chip-pile--no-rise {
+  animation: none;
+  will-change: auto;
+}
 .chip-stack-shell--compact .chip-pile {
   --chip-size: 0.94rem;
   --chip-thickness: 0.28rem;
@@ -1421,6 +1425,7 @@ ${renderApiBaseScript()}
   const hostDiagnostics = [];
   const cardStripStateByElement = new WeakMap();
   const chipStackStateByElement = new WeakMap();
+  const chipStackSignatureById = new Map();
   const CHIP_ACTION_TYPES_WITH_FLIGHT = new Set(["call", "bet", "raise"]);
   const CHIP_PILE_MODEL = [
     { value: 500, tone: "obsidian" },
@@ -1661,6 +1666,12 @@ ${renderApiBaseScript()}
     }
 
     const compact = options && options.compact === true;
+    const stackId =
+      options &&
+      typeof options.stackId === "string" &&
+      options.stackId.trim().length > 0
+        ? options.stackId.trim()
+        : "";
     const normalizedAmount = normalizeChipAmount(amount);
     const piles = buildChipPiles(normalizedAmount);
     const pileSignature = piles
@@ -1676,6 +1687,10 @@ ${renderApiBaseScript()}
     if (previousState && previousState.signature === nextSignature) {
       return;
     }
+    const shouldAnimate = !(
+      previousState ||
+      (stackId && chipStackSignatureById.has(stackId))
+    );
 
     container.innerHTML = "";
     container.classList.add("chip-stack-shell");
@@ -1688,13 +1703,17 @@ ${renderApiBaseScript()}
       emptyLabel.textContent = "无筹码";
       container.appendChild(emptyLabel);
       chipStackStateByElement.set(container, { signature: nextSignature });
+      if (stackId) {
+        chipStackSignatureById.set(stackId, nextSignature);
+      }
       return;
     }
 
     for (let pileIndex = 0; pileIndex < piles.length; pileIndex += 1) {
       const pile = piles[pileIndex];
       const pileElement = document.createElement("span");
-      pileElement.className = "chip-pile chip-pile--" + pile.tone;
+      pileElement.className =
+        "chip-pile chip-pile--" + pile.tone + (shouldAnimate ? "" : " chip-pile--no-rise");
       pileElement.style.setProperty("--chip-visible-count", String(pile.visibleCount));
       pileElement.style.setProperty("--pile-delay-ms", String(pileIndex * 55) + "ms");
 
@@ -1715,6 +1734,9 @@ ${renderApiBaseScript()}
     }
 
     chipStackStateByElement.set(container, { signature: nextSignature });
+    if (stackId) {
+      chipStackSignatureById.set(stackId, nextSignature);
+    }
   };
 
   const waitForMs = (durationMs) =>
@@ -2402,7 +2424,11 @@ ${renderApiBaseScript()}
 
       const seatChipStack = document.createElement("div");
       seatChipStack.className = "chip-stack-shell chip-stack-shell--compact seat-chip-stack";
-      setChipStack(seatChipStack, chips, { compact: true });
+      const seatStackId =
+        typeof entry.playerId === "string" && entry.playerId.length > 0
+          ? "seat:" + entry.playerId
+          : "seat-index:" + String(seatIndex);
+      setChipStack(seatChipStack, chips, { compact: true, stackId: seatStackId });
       item.appendChild(seatChipStack);
 
       if (revealSeatHoleCards && typeof entry.playerId === "string") {
@@ -2469,7 +2495,7 @@ ${renderApiBaseScript()}
     if (potValue) {
       const pot = latestRoster && typeof latestRoster.pot === "number" ? latestRoster.pot : 0;
       potValue.textContent = String(pot);
-      setChipStack(potChipStack, pot);
+      setChipStack(potChipStack, pot, { stackId: "pot-main" });
     }
 
     if (turnValue) {
