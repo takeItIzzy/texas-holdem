@@ -83,6 +83,9 @@ For every coding session, follow this exact protocol:
 - Use git commits for all durable progress.
 - If verification fails after code edits, rollback only `SESSION_SCOPE_PATHS` to a known-good state before continuing.
 - Keep selected-feature history reviewable (prefer one descriptive commit; avoid noisy WIP messages).
+- If user requests squash/rebase history rewrite for the current scope, rewrite `claude-progress.txt` in the same session so progress evidence matches post-rewrite commits.
+- During squash/rebase rewrite, replace superseded per-commit progress entries with one consolidated entry for the rewritten scope.
+- Record final kept commit hash/message in the consolidated `claude-progress.txt` entry, and remove stale references to dropped commit hashes.
 9. Commit with a descriptive message and leave selected-feature scope clean and reviewable for the next session.
 10. If blocked, log blocker details and stop; do not flip `passes`.
 
@@ -90,6 +93,7 @@ For every coding session, follow this exact protocol:
 - Treat `project-context.json` as source of truth for framework profile, architecture, commands, and constraints.
 - Treat `feature_list.json` as source of truth for complete scope coverage and completion state.
 - Treat `claude-progress.txt` as source of truth for cross-session handoff narrative.
+- Keep `claude-progress.txt` synchronized with current git history; after squash/rebase history rewrites, update or consolidate affected progress entries before ending session.
 - Treat `init.sh` as source of truth for startup and mandatory automated baseline verification flow. Read it before executing it each session.
 - Treat repository-root `scripts/validate_feature_list_edits.sh` as mandatory runtime guardrail; repair initializer artifacts if it is missing.
 - Keep `feature_list.json` immutable during coding except one selected feature `passes` flip from `false` to `true`.
@@ -126,6 +130,7 @@ Mark a feature as passing only when all are true:
 7. Code changes are committed with meaningful, reviewable history (prefer one clean feature commit and avoid noisy WIP messages).
 8. Code and adjacent docs/comments are clear enough for a fresh agent to continue without unrelated cleanup.
 9. `claude-progress.txt` captures what changed, evidence, and next candidate task.
+10. If commit history was rewritten (squash/rebase), `claude-progress.txt` was rewritten in the same scope so all retained entries match current commits.
 
 ## References
 - Intake question set and analysis method: `references/initializer-intake.md`
