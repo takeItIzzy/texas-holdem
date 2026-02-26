@@ -202,6 +202,114 @@ button[disabled] {
   color: var(--danger);
   font-size: 0.86rem;
 }
+.winner-celebration {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 12000;
+  background:
+    radial-gradient(circle at center, rgba(255, 233, 176, 0.26) 0%, rgba(13, 7, 4, 0.74) 72%),
+    linear-gradient(160deg, rgba(17, 10, 6, 0.34) 0%, rgba(17, 10, 6, 0.78) 100%);
+  transition: opacity 220ms ease;
+}
+.winner-celebration--visible {
+  opacity: 1;
+}
+.winner-celebration__fireworks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.winner-celebration__fireworks-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter:
+    saturate(1.16)
+    brightness(1.08)
+    drop-shadow(0 0 10px rgba(255, 222, 142, 0.28));
+}
+.winner-celebration__crown {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(80vw, 25rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, -50%);
+  filter:
+    drop-shadow(0 16px 30px rgba(0, 0, 0, 0.58))
+    drop-shadow(0 0 18px rgba(255, 208, 107, 0.46));
+  animation: winner-crown-float 1.55s ease-in-out infinite;
+}
+.winner-crown__title {
+  margin-bottom: 0.34rem;
+  font-size: clamp(0.98rem, 3.1vw, 1.26rem);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #ffe8b0;
+  text-shadow:
+    0 2px 0 rgba(73, 43, 13, 0.88),
+    0 0 14px rgba(255, 224, 141, 0.74);
+}
+.winner-crown__graphic {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+}
+.winner-crown__svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.winner-crown__name-plate {
+  position: absolute;
+  left: 50%;
+  bottom: 27%;
+  transform: translateX(-50%);
+  width: min(56%, 12.6rem);
+  min-height: clamp(1.7rem, 5vw, 2.2rem);
+  border-radius: 0.62rem;
+  border: 1px solid rgba(124, 71, 22, 0.6);
+  background:
+    linear-gradient(180deg, #fce1a4 0%, #e9ba63 42%, #bc7a29 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 230, 0.8),
+    inset 0 -2px 0 rgba(96, 58, 23, 0.4),
+    0 6px 12px rgba(10, 6, 3, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.22rem 0.48rem;
+}
+.winner-crown__name {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: clamp(0.84rem, 2.6vw, 1rem);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #5a340c;
+  text-shadow:
+    0 1px 0 rgba(255, 240, 206, 0.84),
+    0 0 6px rgba(114, 67, 22, 0.2);
+}
+@keyframes winner-crown-float {
+  0%,
+  100% {
+    transform: translate(-50%, -50%);
+  }
+  50% {
+    transform: translate(-50%, calc(-50% - 0.22rem));
+  }
+}
 .result-card {
   margin-top: 0.75rem;
   border: 1px solid var(--line);
@@ -899,6 +1007,13 @@ body[data-route="room"] .inline-error {
   .chip-flight-token {
     transition: none !important;
   }
+  .winner-celebration__crown {
+    animation: none;
+  }
+  .winner-celebration__fireworks-canvas {
+    filter: none;
+    opacity: 0.58;
+  }
 }
 @media (min-width: 640px) {
   .panel {
@@ -1421,7 +1536,12 @@ ${renderApiBaseScript()}
   let currentRoomStatus = "waiting";
   let chipFlightLayer = null;
   let chipFlightQueue = Promise.resolve();
+  let winnerCelebrationLayer = null;
+  let winnerFireworksStop = null;
+  let winnerCelebrationTimeoutId = null;
+  let lastWinnerCelebrationKey = "";
   const HOST_DIAGNOSTIC_LIMIT = 10;
+  const WINNER_CELEBRATION_DURATION_MS = 6000;
   const hostDiagnostics = [];
   const cardStripStateByElement = new WeakMap();
   const chipStackStateByElement = new WeakMap();
@@ -1937,6 +2057,439 @@ ${renderApiBaseScript()}
     chipFlightQueue = chipFlightQueue
       .catch(() => undefined)
       .then(() => runChipFlightAnimation(actorPlayerId, normalizedAmount));
+  };
+
+  const normalizeWinnerName = (value) => {
+    if (typeof value !== "string") {
+      return "赢家";
+    }
+    const trimmed = value.trim();
+    if (trimmed.length <= 0) {
+      return "赢家";
+    }
+    return trimmed.slice(0, 24);
+  };
+
+  const readTournamentWinner = (rosterPayload) => {
+    if (
+      !rosterPayload ||
+      typeof rosterPayload !== "object" ||
+      rosterPayload.roomStatus !== "in-hand" ||
+      rosterPayload.street !== "complete" ||
+      !Array.isArray(rosterPayload.players)
+    ) {
+      return null;
+    }
+
+    const normalizedPlayers = [];
+    for (let index = 0; index < rosterPayload.players.length; index += 1) {
+      const entry = rosterPayload.players[index];
+      if (!entry || typeof entry !== "object") {
+        continue;
+      }
+      const fallbackId = "seat:" + String(index);
+      const playerId =
+        typeof entry.playerId === "string" && entry.playerId.length > 0
+          ? entry.playerId
+          : fallbackId;
+      const chips =
+        typeof entry.chips === "number" && Number.isFinite(entry.chips)
+          ? Math.max(0, Math.floor(entry.chips))
+          : 0;
+      normalizedPlayers.push({
+        playerId,
+        chips,
+        displayName: normalizeWinnerName(entry.displayName)
+      });
+    }
+
+    if (normalizedPlayers.length < 2) {
+      return null;
+    }
+
+    const playersWithChips = normalizedPlayers.filter((entry) => entry.chips > 0);
+    if (playersWithChips.length !== 1) {
+      return null;
+    }
+
+    const winner = playersWithChips[0];
+    const allOthersBusted = normalizedPlayers.every((entry) => {
+      if (entry.playerId === winner.playerId) {
+        return true;
+      }
+      return entry.chips === 0;
+    });
+
+    if (!allOthersBusted) {
+      return null;
+    }
+
+    const chipSignature = normalizedPlayers
+      .slice()
+      .sort((left, right) => left.playerId.localeCompare(right.playerId))
+      .map((entry) => entry.playerId + ":" + String(entry.chips))
+      .join("|");
+
+    return {
+      winnerName: winner.displayName,
+      celebrationKey: roomCode + "|" + winner.playerId + "|" + chipSignature
+    };
+  };
+
+  const getWinnerCrownSvgMarkup = (gradientId) =>
+    [
+      '<svg class="winner-crown__svg" viewBox="0 -6 34 34" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">',
+      "<defs>",
+      '<linearGradient x1="50%" y1="0%" x2="50%" y2="100%" id="' + gradientId + '">',
+      '<stop stop-color="#FFC923" offset="0%"></stop>',
+      '<stop stop-color="#FFAD41" offset="100%"></stop>',
+      "</linearGradient>",
+      "</defs>",
+      '<g stroke="none" stroke-width="1" fill="none" fill-rule="evenodd">',
+      '<g transform="translate(-1513.000000, -2041.000000)" fill="url(#' + gradientId + ')" fill-rule="nonzero">',
+      '<g transform="translate(50.000000, 1871.000000)">',
+      '<path d="M1480.91651,170.219311 C1481.3389,170.433615 1481.67193,170.790192 1481.85257,171.227002 L1485.64818,180.405177 L1493.44429,170.905749 C1494.13844,170.059929 1495.39769,169.928221 1496.25688,170.61157 C1496.72686,170.98536 1497,171.548271 1497,172.143061 L1497,189.04671 C1497,190.677767 1495.65685,192 1494,192 L1466,192 C1464.34315,192 1463,190.677767 1463,189.04671 L1463,172.142612 C1463,171.055241 1463.89543,170.173752 1465,170.173752 C1465.60413,170.173752 1466.17588,170.442575 1466.55559,170.905145 L1474.35377,180.405143 L1478.1477,171.227264 C1478.54422,170.268054 1479.62151,169.783179 1480.60701,170.093228 L1480.75404,170.145737 L1480.91651,170.219311 Z"></path>',
+      "</g>",
+      "</g>",
+      "</g>",
+      "</svg>"
+    ].join("");
+
+  const startWinnerFireworks = (canvasElement) => {
+    if (!(canvasElement instanceof HTMLCanvasElement)) {
+      return null;
+    }
+    const context = canvasElement.getContext("2d");
+    if (!context) {
+      return null;
+    }
+
+    const reducedMotion =
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    let viewportWidth = 1;
+    let viewportHeight = 1;
+    let devicePixelRatio = 1;
+    let rafId = null;
+    let previousTimestamp = performance.now();
+    let spawnCooldownMs = 0;
+    let active = true;
+    const rockets = [];
+    const particles = [];
+
+    const randomBetween = (min, max) => Math.random() * (max - min) + min;
+
+    const resizeCanvas = () => {
+      const bounds = canvasElement.getBoundingClientRect();
+      viewportWidth = Math.max(1, Math.floor(bounds.width));
+      viewportHeight = Math.max(1, Math.floor(bounds.height));
+      devicePixelRatio = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+      canvasElement.width = Math.max(1, Math.floor(viewportWidth * devicePixelRatio));
+      canvasElement.height = Math.max(1, Math.floor(viewportHeight * devicePixelRatio));
+      context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+      context.clearRect(0, 0, viewportWidth, viewportHeight);
+    };
+
+    const palette = [22, 36, 52, 188, 206, 284, 336];
+
+    const createRocket = () => {
+      const launchX = viewportWidth * randomBetween(0.14, 0.86);
+      const launchY = viewportHeight + randomBetween(14, 38);
+      const targetY = viewportHeight * randomBetween(0.16, 0.52);
+      const speed = randomBetween(8.4, 11.8);
+      const hue = palette[Math.floor(Math.random() * palette.length)] + randomBetween(-9, 9);
+      return {
+        x: launchX,
+        y: launchY,
+        vx: randomBetween(-0.28, 0.28),
+        vy: -speed,
+        gravity: randomBetween(0.048, 0.075),
+        hue,
+        targetY,
+        trail: []
+      };
+    };
+
+    const burstRocket = (rocket) => {
+      const count = Math.floor(randomBetween(56, 94));
+      for (let index = 0; index < count; index += 1) {
+        const angle = randomBetween(0, Math.PI * 2);
+        const speed = Math.pow(Math.random(), 0.34) * randomBetween(1.6, 6.9);
+        particles.push({
+          x: rocket.x,
+          y: rocket.y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          drag: randomBetween(0.962, 0.985),
+          gravity: randomBetween(0.027, 0.052),
+          alpha: 1,
+          decay: randomBetween(0.01, 0.02),
+          size: randomBetween(1.2, 3.05),
+          hue: rocket.hue + randomBetween(-20, 20),
+          brightness: randomBetween(54, 78),
+          trail: []
+        });
+      }
+    };
+
+    const drawRocket = (rocket) => {
+      const trail = rocket.trail;
+      if (trail.length > 1) {
+        context.beginPath();
+        context.moveTo(trail[0].x, trail[0].y);
+        for (let index = 1; index < trail.length; index += 1) {
+          context.lineTo(trail[index].x, trail[index].y);
+        }
+        context.strokeStyle = "hsla(" + String(rocket.hue) + ", 100%, 74%, 0.36)";
+        context.lineWidth = 1.6;
+        context.lineCap = "round";
+        context.stroke();
+      }
+
+      context.beginPath();
+      context.arc(rocket.x, rocket.y, 1.95, 0, Math.PI * 2);
+      context.fillStyle = "hsla(" + String(rocket.hue) + ", 100%, 78%, 0.94)";
+      context.fill();
+    };
+
+    const drawParticle = (particle) => {
+      if (particle.trail.length > 1) {
+        context.beginPath();
+        context.moveTo(particle.trail[0].x, particle.trail[0].y);
+        for (let index = 1; index < particle.trail.length; index += 1) {
+          context.lineTo(particle.trail[index].x, particle.trail[index].y);
+        }
+        context.strokeStyle =
+          "hsla(" +
+          String(particle.hue) +
+          ", 100%, " +
+          String(particle.brightness) +
+          "%, " +
+          String(Math.max(0, particle.alpha * 0.28)) +
+          ")";
+        context.lineWidth = Math.max(0.6, particle.size * 0.56);
+        context.lineCap = "round";
+        context.stroke();
+      }
+
+      context.beginPath();
+      context.arc(
+        particle.x,
+        particle.y,
+        Math.max(0.45, particle.size * Math.max(0.34, particle.alpha)),
+        0,
+        Math.PI * 2
+      );
+      context.fillStyle =
+        "hsla(" +
+        String(particle.hue) +
+        ", 100%, " +
+        String(particle.brightness) +
+        "%, " +
+        String(Math.max(0, particle.alpha)) +
+        ")";
+      context.fill();
+    };
+
+    const frame = (timestamp) => {
+      if (!active) {
+        return;
+      }
+
+      const deltaMs = Math.min(36, Math.max(8, timestamp - previousTimestamp || 16));
+      previousTimestamp = timestamp;
+      const speedFactor = deltaMs / 16;
+
+      spawnCooldownMs -= deltaMs;
+      if (spawnCooldownMs <= 0) {
+        rockets.push(createRocket());
+        if (Math.random() > 0.7) {
+          rockets.push(createRocket());
+        }
+        spawnCooldownMs = randomBetween(120, 260);
+      }
+
+      context.globalCompositeOperation = "source-over";
+      context.fillStyle = "rgba(4, 4, 12, 0.24)";
+      context.fillRect(0, 0, viewportWidth, viewportHeight);
+      context.globalCompositeOperation = "lighter";
+
+      for (let index = rockets.length - 1; index >= 0; index -= 1) {
+        const rocket = rockets[index];
+        rocket.vy += rocket.gravity * speedFactor;
+        rocket.x += rocket.vx * speedFactor;
+        rocket.y += rocket.vy * speedFactor;
+        rocket.trail.push({ x: rocket.x, y: rocket.y });
+        if (rocket.trail.length > 11) {
+          rocket.trail.shift();
+        }
+        drawRocket(rocket);
+
+        if (rocket.y <= rocket.targetY || rocket.vy >= -0.5 || rocket.y < viewportHeight * 0.08) {
+          burstRocket(rocket);
+          rockets.splice(index, 1);
+        }
+      }
+
+      for (let index = particles.length - 1; index >= 0; index -= 1) {
+        const particle = particles[index];
+        particle.vx *= particle.drag;
+        particle.vy = particle.vy * particle.drag + particle.gravity * speedFactor;
+        particle.x += particle.vx * speedFactor;
+        particle.y += particle.vy * speedFactor;
+        particle.alpha -= particle.decay * speedFactor;
+        particle.trail.push({ x: particle.x, y: particle.y });
+        if (particle.trail.length > 9) {
+          particle.trail.shift();
+        }
+
+        if (particle.alpha <= 0) {
+          particles.splice(index, 1);
+          continue;
+        }
+        drawParticle(particle);
+      }
+
+      rafId = window.requestAnimationFrame(frame);
+    };
+
+    resizeCanvas();
+
+    if (reducedMotion) {
+      context.fillStyle = "rgba(255, 218, 139, 0.22)";
+      context.beginPath();
+      context.arc(viewportWidth * 0.28, viewportHeight * 0.22, Math.max(20, viewportWidth * 0.08), 0, Math.PI * 2);
+      context.arc(viewportWidth * 0.72, viewportHeight * 0.18, Math.max(22, viewportWidth * 0.09), 0, Math.PI * 2);
+      context.arc(viewportWidth * 0.52, viewportHeight * 0.3, Math.max(18, viewportWidth * 0.07), 0, Math.PI * 2);
+      context.fill();
+      return () => {
+        context.clearRect(0, 0, viewportWidth, viewportHeight);
+      };
+    }
+
+    window.addEventListener("resize", resizeCanvas);
+    rafId = window.requestAnimationFrame(frame);
+
+    return () => {
+      active = false;
+      if (typeof rafId === "number") {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener("resize", resizeCanvas);
+      context.clearRect(0, 0, viewportWidth, viewportHeight);
+    };
+  };
+
+  const clearWinnerCelebrationLayer = () => {
+    if (typeof winnerCelebrationTimeoutId === "number") {
+      window.clearTimeout(winnerCelebrationTimeoutId);
+    }
+    winnerCelebrationTimeoutId = null;
+
+    if (typeof winnerFireworksStop === "function") {
+      winnerFireworksStop();
+    }
+    winnerFireworksStop = null;
+
+    if (winnerCelebrationLayer instanceof HTMLElement) {
+      winnerCelebrationLayer.remove();
+    }
+    winnerCelebrationLayer = null;
+  };
+
+  const createWinnerCelebrationLayer = (winnerName) => {
+    const layer = document.createElement("div");
+    layer.className = "winner-celebration";
+    layer.setAttribute("data-testid", "winner-celebration-overlay");
+    layer.setAttribute("aria-hidden", "true");
+
+    const fireworks = document.createElement("div");
+    fireworks.className = "winner-celebration__fireworks";
+    const fireworksCanvas = document.createElement("canvas");
+    fireworksCanvas.className = "winner-celebration__fireworks-canvas";
+    fireworksCanvas.setAttribute("aria-hidden", "true");
+    fireworks.appendChild(fireworksCanvas);
+    layer.appendChild(fireworks);
+
+    const crown = document.createElement("div");
+    crown.className = "winner-celebration__crown";
+
+    const title = document.createElement("span");
+    title.className = "winner-crown__title";
+    title.textContent = "赢家通吃";
+    crown.appendChild(title);
+
+    const crownGraphic = document.createElement("div");
+    crownGraphic.className = "winner-crown__graphic";
+    const gradientId = "winner-crown-gradient-" + Math.random().toString(36).slice(2, 10);
+    crownGraphic.innerHTML = getWinnerCrownSvgMarkup(gradientId);
+
+    const namePlate = document.createElement("span");
+    namePlate.className = "winner-crown__name-plate";
+    const name = document.createElement("span");
+    name.className = "winner-crown__name";
+    name.textContent = normalizeWinnerName(winnerName);
+    namePlate.appendChild(name);
+    crownGraphic.appendChild(namePlate);
+
+    crown.appendChild(crownGraphic);
+    layer.appendChild(crown);
+    return layer;
+  };
+
+  const showWinnerCelebration = (winnerName, celebrationKey) => {
+    clearWinnerCelebrationLayer();
+    const layer = createWinnerCelebrationLayer(winnerName);
+    document.body.appendChild(layer);
+    winnerCelebrationLayer = layer;
+    const fireworksCanvas = layer.querySelector(".winner-celebration__fireworks-canvas");
+    winnerFireworksStop = startWinnerFireworks(fireworksCanvas) || null;
+    lastWinnerCelebrationKey = celebrationKey;
+
+    window.requestAnimationFrame(() => {
+      layer.classList.add("winner-celebration--visible");
+    });
+
+    winnerCelebrationTimeoutId = window.setTimeout(() => {
+      if (!(winnerCelebrationLayer instanceof HTMLElement)) {
+        return;
+      }
+
+      const closingLayer = winnerCelebrationLayer;
+      winnerCelebrationLayer = null;
+      winnerCelebrationTimeoutId = null;
+      if (typeof winnerFireworksStop === "function") {
+        winnerFireworksStop();
+      }
+      winnerFireworksStop = null;
+      closingLayer.classList.remove("winner-celebration--visible");
+      window.setTimeout(() => {
+        closingLayer.remove();
+      }, 220);
+    }, WINNER_CELEBRATION_DURATION_MS);
+  };
+
+  const maybeCelebrateRoomChampion = (previousRoster, nextRoster, eventType) => {
+    if (eventType !== "phase") {
+      return null;
+    }
+
+    const nextWinner = readTournamentWinner(nextRoster);
+    if (!nextWinner) {
+      return null;
+    }
+
+    const previousWinner = readTournamentWinner(previousRoster);
+    if (
+      (previousWinner && previousWinner.celebrationKey === nextWinner.celebrationKey) ||
+      lastWinnerCelebrationKey === nextWinner.celebrationKey
+    ) {
+      return null;
+    }
+
+    showWinnerCelebration(nextWinner.winnerName, nextWinner.celebrationKey);
+    return nextWinner;
   };
 
   const readPlayerCurrentBet = (rosterPayload, playerId) => {
@@ -2739,6 +3292,9 @@ ${renderApiBaseScript()}
 
   const applyRosterPayload = (payload) => {
     latestRoster = payload;
+    if (!readTournamentWinner(payload)) {
+      lastWinnerCelebrationKey = "";
+    }
 
     if (payload && typeof payload.playerCount === "number" && playerCountValue) {
       playerCountValue.textContent = String(payload.playerCount);
@@ -2817,6 +3373,7 @@ ${renderApiBaseScript()}
   const handleRoomClosed = (payload) => {
     roomClosed = true;
     latestHandView = null;
+    clearWinnerCelebrationLayer();
     applyRosterPayload(payload);
     setStatus("dissolved");
     setEventMessage("房间已由房主解散。");
@@ -2953,6 +3510,12 @@ ${renderApiBaseScript()}
           queueChipFlightAnimation(changedPlayerId, resolvedAmountCommitted);
         }
 
+        const championCelebration = maybeCelebrateRoomChampion(
+          previousRoster,
+          payload,
+          eventType
+        );
+
         if (eventType === "join" && changedName) {
           setEventMessage(changedName + " 加入了房间。");
         } else if (eventType === "leave" && changedName) {
@@ -2965,6 +3528,12 @@ ${renderApiBaseScript()}
           setEventMessage("房主已开始游戏。");
         } else if (eventType === "action" && changedName) {
           setEventMessage(changedName + " 已行动。");
+        } else if (eventType === "showdown") {
+          setEventMessage("摊牌结果已同步。");
+        } else if (eventType === "phase" && championCelebration) {
+          setEventMessage(championCelebration.winnerName + " 赢得了所有玩家的筹码！");
+        } else if (eventType === "phase") {
+          setEventMessage("牌局阶段已推进。");
         } else {
           setEventMessage("玩家列表已同步。");
         }
@@ -3270,6 +3839,7 @@ ${renderApiBaseScript()}
         applyRosterPayload(payload);
         latestHandView = null;
         setEventMessage("你已离开房间。");
+        clearWinnerCelebrationLayer();
         roomClosed = true;
 
         if (stream) {

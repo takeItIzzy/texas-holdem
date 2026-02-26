@@ -2692,3 +2692,74 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
 - Feature-list immutability validator is not applicable for this maintenance bugfix session because no `passes` flip was performed.
+
+
+# Session 2026-02-26 15:23 CST (squashed winner-celebration commits)
+Goal:
+- 当某个玩家赢得其余所有玩家全部筹码时，向所有玩家广播 6 秒全屏特效，并确保玩家名称重合在皇冠内部（不溢出）。
+
+Current baseline check:
+- init.sh: pass（沙箱端口绑定 `EPERM` 后提权重跑通过）
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: a0d42efca170973a597082bf56497c3fba67a672
+- SESSION_SCOPE_PATHS:
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- 新增赢家通吃判定与广播触发：
+  - 在 `eventType === "phase"` 且 `street === "complete"` 时检测“仅 1 名玩家筹码 > 0”。
+  - 使用 `celebrationKey` 去重，避免同一结果重复播放。
+- 实现 6 秒全屏特效容器与生命周期管理：
+  - 创建/展示 overlay，6 秒后淡出移除。
+  - 房间关闭或主动离房时清理 overlay 与动画资源。
+- 接入用户指定皇冠 SVG，并在皇冠上刻赢家名：
+  - 使用提供的 crown path 与渐变色。
+  - 冠冕铭牌显示赢家名称，长文本安全截断。
+- 将旧“假烟花 DOM burst”替换为更拟真的 `canvas` 粒子烟花：
+  - 火箭升空、爆裂粒子、拖尾、重力、阻尼、透明度衰减、additive blending。
+  - 画布自适应窗口变化，支持 `prefers-reduced-motion` 降级。
+- 修复玩家名称溢出皇冠问题：
+  - 上移并收窄铭牌，缩小最小高度/圆角/内边距与字号。
+  - 确保名称与皇冠主体重合，不再从下半部越界。
+
+Verification evidence:
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build checks passed
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed (`2 + 39 + 2`)
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed
+- commands: UI e2e tool fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp three-client broadcast verification on room `165295`
+- key outputs:
+  - host executed `跟注 -> 结算摊牌 -> 完成本局` to reach winner-takes-all condition
+  - all three clients observed fullscreen overlay + winner message broadcast
+  - all three clients observed crown SVG (`sawSvg=true`, `sawSvgPath=true`)
+  - all three clients observed fireworks canvas with active pixels (`sawCanvas=true`, `sawCanvasPixels=true`)
+  - overlay durations: client-1 `6180ms`, client-2 `6165ms`, client-3 `6141ms` (符合 6s 目标)
+  - winner label/title consistent: `winnerName="P3SVG"`, `title="赢家通吃"`
+- commands: bash init.sh
+- key outputs: first sandboxed run failed with `EPERM listen 0.0.0.0:4173`; rerun with escalation succeeded (`baseline smoke passed`)
+
+Files changed:
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending (will be one squashed commit for winner celebration scope)
+
+Next candidate features:
+- none (all tracked features already pass)
+
+Open risks/blockers:
+- Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
+- `feature_list.json` immutability validator not applicable in this maintenance session because no `passes` flip was performed.
