@@ -1515,6 +1515,46 @@ test("heads-up complete requires restart confirmations before stacks reset for n
   assert.equal(nextHand.playerCount, 2);
 });
 
+test("all-in followed by opponent fold awards pot to all-in player without forced restart reset", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700034",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1"
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.ok(started.actingPlayerId);
+
+  const firstActorId = started.actingPlayerId!;
+  const secondActorId =
+    firstActorId === created.hostPlayerId ? joined.joinedPlayerId : created.hostPlayerId;
+
+  const allInResult = roomStore.performAction(firstActorId, created.roomCode, { type: "all-in" });
+  assert.equal(allInResult.actingPlayerId, secondActorId);
+
+  const foldResult = roomStore.performAction(secondActorId, created.roomCode, { type: "fold" });
+  assert.equal(foldResult.street, "showdown");
+
+  const resolved = roomStore.resolveShowdown(created.hostPlayerId, created.roomCode);
+  const winnerPayout = resolved.showdownSummary?.totalPayoutByPlayerId[firstActorId] ?? 0;
+  assert.ok(winnerPayout > 0);
+
+  const complete = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "showdown");
+  assert.equal(complete.street, "complete");
+  assert.equal(complete.restartPrompt, null);
+
+  const winner = complete.players.find((player) => player.playerId === firstActorId);
+  const loser = complete.players.find((player) => player.playerId === secondActorId);
+  assert.ok(winner && loser);
+  assert.ok(winner!.chips > 1000);
+  assert.ok(loser!.chips < 1000);
+
+  const nextHand = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  assert.equal(nextHand.handNumber, 2);
+});
+
 test("host can leave during complete-state restart prompt and host role reassigns", () => {
   const roomStore = createRoomStore({
     nextRoomCode: () => "700033",

@@ -2855,3 +2855,11 @@ Session addendum:
   - npm run test --workspace frontend: pass (2/2)
   - npm run build --workspace frontend: pass
   - bash init.sh: pass（提权）
+
+Session addendum 2:
+- 新增后端回归测试：`all-in` 后对手 `fold` 时，底池归 `all-in` 玩家，且不触发错误的强制重开重置。
+- Re-verified:
+  - npm run test --workspace backend: pass (`41/41`)
+  - npm run test: pass (shared 2, backend 41, frontend 2)
+  - npm run build: pass
+  - bash init.sh: pass（提权）
