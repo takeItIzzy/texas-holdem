@@ -989,6 +989,48 @@ button[disabled] {
   padding: 0.58rem 0.62rem;
   font-size: 1rem;
 }
+.player-chips-list {
+  margin-top: 0.58rem;
+  display: grid;
+  gap: 0.46rem;
+}
+.player-chips-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.2rem 4.2rem;
+  gap: 0.42rem;
+  align-items: center;
+}
+.player-chips-row__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #412a19;
+}
+.player-chips-row__name[data-connected="false"] {
+  opacity: 0.58;
+}
+.player-chips-row__input {
+  margin: 0;
+  min-width: 0;
+  padding: 0.48rem 0.52rem;
+  font-size: 0.9rem;
+}
+.player-chips-row__apply {
+  margin: 0;
+  border: 1px solid #9f7f5c;
+  border-radius: 0.62rem;
+  background: linear-gradient(180deg, #fcf5eb 0%, #e8d4bc 100%);
+  color: #3d2918;
+  padding: 0.5rem 0.42rem;
+  font-size: 0.8rem;
+  box-shadow: 0 2px 0 rgba(119, 79, 44, 0.25);
+}
+.player-chips-row__apply[disabled] {
+  opacity: 0.53;
+}
 .action-grid {
   margin-top: 0.58rem;
   display: grid;
@@ -1591,6 +1633,9 @@ ${renderApiBaseScript()}
   const blindBigInput = document.querySelector('[data-testid="blind-big-input"]');
   const blindApplyButton = document.querySelector('[data-testid="blind-apply-submit"]');
   const blindConfigHelp = document.querySelector('[data-testid="blind-config-help"]');
+  const playerChipsCard = document.querySelector('[data-testid="player-chips-card"]');
+  const playerChipsList = document.querySelector('[data-testid="player-chips-list"]');
+  const playerChipsHelp = document.querySelector('[data-testid="player-chips-help"]');
   const streetValue = document.querySelector('[data-testid="table-street-value"]');
   const turnValue = document.querySelector('[data-testid="table-turn-value"]');
   const potValue = document.querySelector('[data-testid="table-pot-value"]');
@@ -1629,6 +1674,7 @@ ${renderApiBaseScript()}
   let roomClosed = false;
   let actionInFlight = false;
   let blindConfigInFlight = false;
+  let playerChipsConfigInFlightPlayerId = null;
   let restartDecisionInFlight = false;
   let blindInputsDirty = false;
   let latestRoster = null;
@@ -1669,6 +1715,8 @@ ${renderApiBaseScript()}
     INVALID_RAISE_AMOUNT: "加注金额不符合当前状态。",
     INSUFFICIENT_CHIPS: "筹码不足，无法执行该操作。",
     BLIND_VALUE_INVALID: "盲注必须为正整数，且小盲 <= 大盲。",
+    TARGET_PLAYER_NOT_FOUND: "目标玩家不存在或当前不在线。",
+    CHIPS_VALUE_INVALID: "筹码必须是正整数。",
     RESTART_DECISION_REQUIRED: "当前需要所有在线玩家确认重开或离开。",
     RESTART_NOT_REQUIRED: "当前状态无需确认重开。",
     RESTART_ALREADY_CONFIRMED: "你已确认重开，等待其他玩家。",
@@ -1808,10 +1856,15 @@ ${renderApiBaseScript()}
         restartDecisionInFlight ||
         alreadyConfirmed ||
         actionInFlight ||
-        blindConfigInFlight;
+        blindConfigInFlight ||
+        typeof playerChipsConfigInFlightPlayerId === "string";
     }
     if (restartLeaveButton instanceof HTMLButtonElement) {
-      restartLeaveButton.disabled = restartDecisionInFlight || actionInFlight || blindConfigInFlight;
+      restartLeaveButton.disabled =
+        restartDecisionInFlight ||
+        actionInFlight ||
+        blindConfigInFlight ||
+        typeof playerChipsConfigInFlightPlayerId === "string";
     }
   };
 
@@ -2678,21 +2731,13 @@ ${renderApiBaseScript()}
     }, WINNER_CELEBRATION_DURATION_MS);
   };
 
-  const maybeCelebrateRoomChampion = (previousRoster, nextRoster, eventType) => {
-    if (eventType !== "phase") {
-      return null;
-    }
-
+  const maybeCelebrateRoomChampion = (nextRoster) => {
     const nextWinner = readTournamentWinner(nextRoster);
     if (!nextWinner) {
       return null;
     }
 
-    const previousWinner = readTournamentWinner(previousRoster);
-    if (
-      (previousWinner && previousWinner.celebrationKey === nextWinner.celebrationKey) ||
-      lastWinnerCelebrationKey === nextWinner.celebrationKey
-    ) {
+    if (lastWinnerCelebrationKey === nextWinner.celebrationKey) {
       return null;
     }
 
@@ -2920,6 +2965,9 @@ ${renderApiBaseScript()}
     if (blindConfigCard instanceof HTMLElement) {
       blindConfigCard.hidden = activeRole !== "host";
     }
+    if (playerChipsCard instanceof HTMLElement) {
+      playerChipsCard.hidden = activeRole !== "host";
+    }
     if (hostDiagnosticsCard instanceof HTMLElement) {
       hostDiagnosticsCard.hidden = activeRole !== "host";
     }
@@ -2951,10 +2999,17 @@ ${renderApiBaseScript()}
     const restartPrompt = readRestartPrompt(latestRoster);
     const restartDecisionRequired =
       roomStatus === "in-hand" && street === "complete" && !!restartPrompt;
+    const playerChipsConfigInFlight = typeof playerChipsConfigInFlightPlayerId === "string";
 
     if (leaveButton instanceof HTMLButtonElement) {
       leaveButton.disabled =
-        roomClosed || !hasRoster || actionInFlight || blindConfigInFlight || isHost || roomStatus !== "waiting";
+        roomClosed ||
+        !hasRoster ||
+        actionInFlight ||
+        blindConfigInFlight ||
+        playerChipsConfigInFlight ||
+        isHost ||
+        roomStatus !== "waiting";
     }
 
     if (startButton instanceof HTMLButtonElement) {
@@ -2968,6 +3023,7 @@ ${renderApiBaseScript()}
         !hasRoster ||
         actionInFlight ||
         blindConfigInFlight ||
+        playerChipsConfigInFlight ||
         restartDecisionInFlight ||
         !isHost ||
         !hasValidStartPlayerCount ||
@@ -2981,6 +3037,7 @@ ${renderApiBaseScript()}
         !hasRoster ||
         actionInFlight ||
         blindConfigInFlight ||
+        playerChipsConfigInFlight ||
         !isHost ||
         !isShowdownState ||
         showdownResolved;
@@ -2992,11 +3049,13 @@ ${renderApiBaseScript()}
         !hasRoster ||
         actionInFlight ||
         blindConfigInFlight ||
+        playerChipsConfigInFlight ||
         !isHost ||
         !isShowdownState ||
         !showdownResolved;
     }
 
+    syncPlayerChipsConfigControls();
     syncRestartPromptModal();
   };
 
@@ -3020,6 +3079,31 @@ ${renderApiBaseScript()}
     }
 
     return parsed;
+  };
+
+  const parsePositiveIntegerRaw = (rawValue) => {
+    if (typeof rawValue !== "string") {
+      return null;
+    }
+    const raw = rawValue.trim();
+    if (raw.length === 0) {
+      return null;
+    }
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return null;
+    }
+    return parsed;
+  };
+
+  const isPreHandConfigurableRoster = (rosterPayload) => {
+    if (!rosterPayload || typeof rosterPayload !== "object") {
+      return false;
+    }
+    const roomStatus = rosterPayload.roomStatus;
+    const street = rosterPayload.street;
+    const restartPrompt = readRestartPrompt(rosterPayload);
+    return roomStatus === "waiting" || (roomStatus === "in-hand" && street === "complete" && !restartPrompt);
   };
 
   const syncBlindConfigControls = () => {
@@ -3053,15 +3137,17 @@ ${renderApiBaseScript()}
       blindBigInput.value = String(blindConfig.bigBlind);
     }
 
-    const roomStatus =
-      latestRoster && typeof latestRoster.roomStatus === "string" ? latestRoster.roomStatus : "waiting";
     const hasRoster = !!latestRoster;
+    const canConfigurePreHand = isPreHandConfigurableRoster(latestRoster);
+    const playerChipsConfigInFlight = typeof playerChipsConfigInFlightPlayerId === "string";
     const canConfigure =
       hasRoster &&
       !roomClosed &&
       !actionInFlight &&
       !blindConfigInFlight &&
-      roomStatus === "waiting" &&
+      !playerChipsConfigInFlight &&
+      !restartDecisionInFlight &&
+      canConfigurePreHand &&
       isHost;
 
     if (blindSmallInput instanceof HTMLInputElement) {
@@ -3082,14 +3168,129 @@ ${renderApiBaseScript()}
         blindConfigHelp.textContent = "房间已关闭。";
       } else if (!hasRoster) {
         blindConfigHelp.textContent = "等待房间同步后再配置盲注。";
-      } else if (roomStatus !== "waiting") {
-        blindConfigHelp.textContent = "手牌开始后盲注会被锁定。";
+      } else if (!canConfigurePreHand) {
+        blindConfigHelp.textContent = readRestartPrompt(latestRoster)
+          ? "请先完成重开确认后再配置盲注。"
+          : "手牌开始后盲注会被锁定，需等待本局结束。";
       } else if (blindConfigInFlight) {
         blindConfigHelp.textContent = "正在应用盲注...";
+      } else if (playerChipsConfigInFlight) {
+        blindConfigHelp.textContent = "正在应用玩家筹码，请稍候。";
       } else {
         blindConfigHelp.textContent =
-          "仅房主可设置：盲注必须为正整数，且小盲 <= 大盲。";
+          "仅房主可设置：可在开局前修改盲注，且小盲 <= 大盲。";
       }
+    }
+  };
+
+  const syncPlayerChipsConfigControls = () => {
+    if (!(playerChipsCard instanceof HTMLElement) || !(playerChipsList instanceof HTMLElement)) {
+      return;
+    }
+
+    const isHost = activeRole === "host";
+    playerChipsCard.hidden = !isHost;
+    if (!isHost) {
+      return;
+    }
+
+    const hasRoster = !!latestRoster;
+    const canConfigurePreHand = isPreHandConfigurableRoster(latestRoster);
+    const playerChipsConfigInFlight = typeof playerChipsConfigInFlightPlayerId === "string";
+    const canConfigure =
+      hasRoster &&
+      !roomClosed &&
+      !actionInFlight &&
+      !blindConfigInFlight &&
+      !restartDecisionInFlight &&
+      !playerChipsConfigInFlight &&
+      canConfigurePreHand;
+
+    const players =
+      latestRoster && Array.isArray(latestRoster.players)
+        ? latestRoster
+            .players
+            .filter((entry) => entry && typeof entry === "object")
+            .slice()
+            .sort((left, right) => {
+              const leftSeat = typeof left.seatIndex === "number" ? left.seatIndex : 999;
+              const rightSeat = typeof right.seatIndex === "number" ? right.seatIndex : 999;
+              return leftSeat - rightSeat;
+            })
+        : [];
+
+    playerChipsList.innerHTML = "";
+    for (const player of players) {
+      const playerId =
+        typeof player.playerId === "string" && player.playerId.length > 0 ? player.playerId : "";
+      if (!playerId) {
+        continue;
+      }
+
+      const chips =
+        typeof player.chips === "number" && Number.isFinite(player.chips)
+          ? Math.max(0, Math.floor(player.chips))
+          : 0;
+      const isConnected = player.isConnected !== false;
+      const displayName =
+        typeof player.displayName === "string" && player.displayName.trim().length > 0
+          ? player.displayName.trim()
+          : "玩家";
+      const roleSuffix = player.isHost === true ? "（房主）" : "";
+      const rowDisabled = !canConfigure || !isConnected;
+      const rowInFlight = playerChipsConfigInFlightPlayerId === playerId;
+
+      const row = document.createElement("div");
+      row.className = "player-chips-row";
+      row.setAttribute("data-player-chip-row", playerId);
+
+      const name = document.createElement("span");
+      name.className = "player-chips-row__name";
+      name.setAttribute("data-connected", isConnected ? "true" : "false");
+      name.textContent = displayName + roleSuffix;
+      row.appendChild(name);
+
+      const input = document.createElement("input");
+      input.className = "player-chips-row__input";
+      input.type = "number";
+      input.min = "1";
+      input.inputMode = "numeric";
+      input.value = String(chips);
+      input.disabled = rowDisabled;
+      input.setAttribute("data-player-chip-input", playerId);
+      row.appendChild(input);
+
+      const button = document.createElement("button");
+      button.className = "player-chips-row__apply";
+      button.type = "button";
+      button.disabled = rowDisabled;
+      button.textContent = rowInFlight ? "应用中..." : "设置";
+      button.setAttribute("data-player-chip-apply", playerId);
+      row.appendChild(button);
+
+      playerChipsList.appendChild(row);
+    }
+
+    if (!(playerChipsHelp instanceof HTMLElement)) {
+      return;
+    }
+
+    if (roomClosed) {
+      playerChipsHelp.textContent = "房间已关闭。";
+    } else if (!hasRoster) {
+      playerChipsHelp.textContent = "等待房间同步后再配置玩家筹码。";
+    } else if (!canConfigurePreHand) {
+      playerChipsHelp.textContent = readRestartPrompt(latestRoster)
+        ? "请先完成重开确认后再调整玩家筹码。"
+        : "仅可在开局前调整玩家筹码。";
+    } else if (playerChipsConfigInFlight) {
+      playerChipsHelp.textContent = "正在应用玩家筹码...";
+    } else if (blindConfigInFlight) {
+      playerChipsHelp.textContent = "正在应用盲注，请稍候。";
+    } else if (players.length === 0) {
+      playerChipsHelp.textContent = "等待玩家加入后可设置筹码。";
+    } else {
+      playerChipsHelp.textContent = "仅房主可设置：可在开局前为每位在线玩家设置筹码。";
     }
   };
 
@@ -3351,6 +3552,20 @@ ${renderApiBaseScript()}
     if (blindApplyButton instanceof HTMLButtonElement) {
       blindApplyButton.disabled = disabled;
     }
+    if (playerChipsList instanceof HTMLElement) {
+      const chipInputs = playerChipsList.querySelectorAll("[data-player-chip-input]");
+      for (const entry of chipInputs) {
+        if (entry instanceof HTMLInputElement) {
+          entry.disabled = disabled;
+        }
+      }
+      const chipButtons = playerChipsList.querySelectorAll("[data-player-chip-apply]");
+      for (const entry of chipButtons) {
+        if (entry instanceof HTMLButtonElement) {
+          entry.disabled = disabled;
+        }
+      }
+    }
     if (restartLeaveButton instanceof HTMLButtonElement) {
       restartLeaveButton.disabled = disabled;
     }
@@ -3556,6 +3771,8 @@ ${renderApiBaseScript()}
         writeSessionToUrl();
       }
     }
+
+    return maybeCelebrateRoomChampion(payload);
   };
 
   const refreshHandView = async () => {
@@ -3690,8 +3907,7 @@ ${renderApiBaseScript()}
       try {
         const payload = JSON.parse(event.data);
         const previousRoster = latestRoster;
-
-        applyRosterPayload(payload);
+        const championCelebration = applyRosterPayload(payload);
         if (payload && payload.roomStatus === "in-hand") {
           refreshHandView().catch((error) => {
             const message =
@@ -3737,13 +3953,9 @@ ${renderApiBaseScript()}
           queueChipFlightAnimation(changedPlayerId, resolvedAmountCommitted);
         }
 
-        const championCelebration = maybeCelebrateRoomChampion(
-          previousRoster,
-          payload,
-          eventType
-        );
-
-        if (eventType === "join" && changedName) {
+        if (championCelebration) {
+          setEventMessage(championCelebration.winnerName + " 赢得了所有玩家的筹码！");
+        } else if (eventType === "join" && changedName) {
           setEventMessage(changedName + " 加入了房间。");
         } else if (eventType === "leave" && changedName) {
           setEventMessage(changedName + " 离开了房间。");
@@ -3761,8 +3973,6 @@ ${renderApiBaseScript()}
           setEventMessage("重开确认状态已更新。");
         } else if (eventType === "showdown") {
           setEventMessage("摊牌结果已同步。");
-        } else if (eventType === "phase" && championCelebration) {
-          setEventMessage(championCelebration.winnerName + " 赢得了所有玩家的筹码！");
         } else if (eventType === "phase") {
           setEventMessage("牌局阶段已推进。");
         } else {
@@ -3871,12 +4081,23 @@ ${renderApiBaseScript()}
       return;
     }
 
-    if (!latestRoster || latestRoster.roomStatus !== "waiting") {
+    if (!latestRoster || !isPreHandConfigurableRoster(latestRoster)) {
       showError("盲注只能在手牌开始前修改。", {
         category: "game",
         code: "ROOM_NOT_WAITING"
       });
       syncBlindConfigControls();
+      syncPlayerChipsConfigControls();
+      return;
+    }
+
+    if (typeof playerChipsConfigInFlightPlayerId === "string") {
+      showError("正在设置玩家筹码，请稍后再试。", {
+        category: "game",
+        code: "ROOM_NOT_WAITING"
+      });
+      syncBlindConfigControls();
+      syncPlayerChipsConfigControls();
       return;
     }
 
@@ -3889,6 +4110,7 @@ ${renderApiBaseScript()}
         code: "BLIND_VALUE_INVALID"
       });
       syncBlindConfigControls();
+      syncPlayerChipsConfigControls();
       return;
     }
 
@@ -3898,12 +4120,14 @@ ${renderApiBaseScript()}
         code: "BLIND_VALUE_INVALID"
       });
       syncBlindConfigControls();
+      syncPlayerChipsConfigControls();
       return;
     }
 
     blindConfigInFlight = true;
     clearError();
     syncBlindConfigControls();
+    syncPlayerChipsConfigControls();
     syncLifecycleControls();
 
     try {
@@ -3944,6 +4168,105 @@ ${renderApiBaseScript()}
     } finally {
       blindConfigInFlight = false;
       syncBlindConfigControls();
+      syncPlayerChipsConfigControls();
+      syncLifecycleControls();
+    }
+  };
+
+  const applyPlayerChipConfig = async (targetPlayerId, rawChips) => {
+    if (roomClosed || activeRole !== "host") {
+      return;
+    }
+
+    if (typeof targetPlayerId !== "string" || targetPlayerId.length <= 0) {
+      showError("目标玩家无效。", {
+        category: "game",
+        code: "TARGET_PLAYER_NOT_FOUND"
+      });
+      syncPlayerChipsConfigControls();
+      return;
+    }
+
+    if (!latestRoster || !isPreHandConfigurableRoster(latestRoster)) {
+      showError("筹码只能在开局前调整。", {
+        category: "game",
+        code: "ROOM_NOT_WAITING"
+      });
+      syncPlayerChipsConfigControls();
+      return;
+    }
+
+    const chips = parsePositiveIntegerRaw(rawChips);
+    if (chips === null) {
+      showError("筹码必须是正整数。", {
+        category: "game",
+        code: "CHIPS_VALUE_INVALID"
+      });
+      syncPlayerChipsConfigControls();
+      return;
+    }
+
+    playerChipsConfigInFlightPlayerId = targetPlayerId;
+    clearError();
+    syncBlindConfigControls();
+    syncPlayerChipsConfigControls();
+    syncLifecycleControls();
+
+    try {
+      const response = await fetch(apiBaseUrl + "/api/rooms/player-chips", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          roomCode,
+          actorPlayerId: activePlayerId,
+          targetPlayerId,
+          chips
+        })
+      });
+
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch {
+        payload = {};
+      }
+
+      if (!response.ok) {
+        const fallbackMessage = "无法更新玩家筹码。";
+        throw buildSafeServerError(payload, fallbackMessage);
+      }
+
+      applyRosterPayload(payload);
+      const updatedPlayer =
+        payload &&
+        Array.isArray(payload.players)
+          ? payload.players.find(
+              (entry) =>
+                entry &&
+                typeof entry === "object" &&
+                typeof entry.playerId === "string" &&
+                entry.playerId === targetPlayerId
+            )
+          : null;
+      const updatedName =
+        updatedPlayer &&
+        typeof updatedPlayer.displayName === "string" &&
+        updatedPlayer.displayName.trim().length > 0
+          ? updatedPlayer.displayName.trim()
+          : "玩家";
+      setEventMessage(updatedName + " 的筹码已更新。");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "更新玩家筹码时发生未知错误。";
+      showError(message, {
+        category: "game",
+        code: readErrorCode(error)
+      });
+    } finally {
+      playerChipsConfigInFlightPlayerId = null;
+      syncBlindConfigControls();
+      syncPlayerChipsConfigControls();
       syncLifecycleControls();
     }
   };
@@ -3977,6 +4300,7 @@ ${renderApiBaseScript()}
   setStatus("waiting");
   renderTable();
   syncBlindConfigControls();
+  syncPlayerChipsConfigControls();
   syncActionControls();
   syncLifecycleControls();
 
@@ -4003,6 +4327,30 @@ ${renderApiBaseScript()}
   if (blindApplyButton instanceof HTMLButtonElement) {
     blindApplyButton.addEventListener("click", async () => {
       await applyBlindConfig();
+    });
+  }
+
+  if (playerChipsList instanceof HTMLElement) {
+    playerChipsList.addEventListener("click", async (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) {
+        return;
+      }
+      const button = target.closest("[data-player-chip-apply]");
+      if (!(button instanceof HTMLButtonElement)) {
+        return;
+      }
+
+      const row = button.closest("[data-player-chip-row]");
+      if (!(row instanceof HTMLElement)) {
+        return;
+      }
+      const targetPlayerId = row.getAttribute("data-player-chip-row") ?? "";
+      const input = row.querySelector("[data-player-chip-input]");
+      if (!(input instanceof HTMLInputElement)) {
+        return;
+      }
+      await applyPlayerChipConfig(targetPlayerId, input.value);
     });
   }
 
@@ -4488,6 +4836,12 @@ ${renderApiBaseScript()}
         </div>
         <button class="ghost" type="button" data-testid="blind-apply-submit">应用盲注</button>
         <p class="tip" data-testid="blind-config-help">仅房主可设置：盲注必须为正整数，且小盲 &lt;= 大盲。</p>
+      </section>
+
+      <section class="result-card" data-testid="player-chips-card">
+        <h2>玩家筹码设置</h2>
+        <div class="player-chips-list" data-testid="player-chips-list"></div>
+        <p class="tip" data-testid="player-chips-help">仅房主可设置：可在开局前为每位玩家设置筹码。</p>
       </section>
 
       <section class="table-card" data-testid="inhand-table-card">

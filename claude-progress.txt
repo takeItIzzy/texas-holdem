@@ -2932,3 +2932,97 @@ Next candidate features:
 
 Open risks/blockers:
 - 沙箱端口绑定限制仍要求提权运行基线/dev/e2e。
+
+# Session 2026-02-26 18:43 CST (winner visibility + restart blind unlock + pregame player chips)
+Goal:
+- 1) 赢家通吃特效从“仅部分客户端可见”改为全体客户端都能看到。
+- 2) 全员同意重开后，允许再次设置盲注。
+- 3) 新增开局前按玩家设置筹码功能（房主可控）。
+
+Current baseline check:
+- init.sh: pass（沙箱端口绑定 `EPERM` 后提权重跑通过）
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 26a253cbaf9c99f45fddfbb92c3d162f57842841
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- 后端（room-store）
+  - 新增 `setPlayerChips(actorPlayerId, roomCode, targetPlayerId, chips)`。
+  - 新增 `RoomChipConfigError` 与错误码：`TARGET_PLAYER_NOT_FOUND`、`CHIPS_VALUE_INVALID` 等。
+  - 抽取“开局前可配置”判定：`waiting` 或 `in-hand + complete + 无 restartPrompt`。
+  - `setBlindConfig` 改为复用上述判定，支持在可开下一手前再次设置盲注。
+- 后端（dev-server）
+  - 新增 `POST /api/rooms/player-chips`。
+  - 修复该路由漏加白名单导致 404 的问题（加入 POST 路由 allowlist）。
+  - 错误码状态映射补充：`TARGET_PLAYER_NOT_FOUND -> 404`，`CHIPS_VALUE_INVALID -> 400`。
+- 后端测试
+  - 新增“重开确认结束后可再次设置盲注”回归测试。
+  - 新增“房主可在开局前设置玩家筹码（含权限/非法值/进行中手牌禁改）”回归测试。
+- 前端（dev-preview）
+  - 赢家通吃触发逻辑改造：
+    - 去掉仅 `phase` 事件可触发的限制。
+    - 去掉“前后快照相同则不播”的拦截，仅按 `celebrationKey` 去重。
+    - SSE 文案改为只要本次触发了 champion celebration 就提示“赢得所有筹码”。
+  - 盲注控制改造：
+    - 可配置状态从“仅 waiting”扩展到“开局前可配置（含 complete 且无 restartPrompt）”。
+    - 提示文案区分“等待重开确认”与“进行中手牌锁定”。
+  - 新增“玩家筹码设置”房主卡片（拟物化风格一致）：
+    - 按座位渲染在线玩家行，支持输入筹码并逐个提交。
+    - 调用 `/api/rooms/player-chips`。
+    - 与盲注/重开状态互斥，避免并发冲突。
+    - 错误码映射补充：`TARGET_PLAYER_NOT_FOUND`、`CHIPS_VALUE_INVALID`。
+
+Verification evidence:
+- commands: npm run test --workspace backend
+- key outputs: pass (`43/43`)，新增两条回归测试通过
+- commands: npm run test --workspace frontend
+- key outputs: pass (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: pass
+- commands: npm run test
+- key outputs: shared/backend/frontend 全通过（`2 + 43 + 2`）
+- commands: npm run build
+- key outputs: shared/backend/frontend 构建检查全通过
+- commands: node API scenario (all-in/fold complete-state) against local backend
+- key outputs:
+  - `/api/rooms/player-chips` 在 waiting 返回 `200` 并成功改筹码
+  - in-hand 阶段改筹码/改盲注均返回 `409 ROOM_NOT_WAITING`
+  - complete（无 restartPrompt）后，盲注与玩家筹码都可再次设置（`200`）
+- commands: node API scenario (all-in/call -> restart prompt -> 全员确认)
+- key outputs:
+  - `restartPrompt.requiredPlayerIds` 包含两名玩家
+  - 两次 `/api/rooms/restart` 分别得到 `restartApplied: false -> true`
+  - 重开确认完成后，`/api/rooms/blinds` 与 `/api/rooms/player-chips` 均返回 `200`
+- commands: UI e2e tool fallback order attempts
+- key outputs:
+  - playwright-mcp: unavailable in current runtime toolset
+  - puppeteer-mcp: unavailable in current runtime toolset
+  - chrome-devtools-mcp: transport closed / unavailable（无法建立会话）
+- commands: bash init.sh
+- key outputs: 首次沙箱运行 `EPERM listen 0.0.0.0:4173`；提权重跑通过（`baseline smoke passed`）
+- commands: bash scripts/validate_feature_list_edits.sh --self-check
+- key outputs: pass
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none（`feature_list.json` 当前全部 `passes=true`）
+
+Open risks/blockers:
+- UI 端自动化验证工具在当前运行环境不可用（playwright/puppeteer 不可用，chrome-devtools transport closed），已记录 fallback 证据；本次 UI 行为以代码审查 + API 联调 + 自动测试作为可执行验证替代。
+- 沙箱端口绑定限制仍要求提权运行基线/dev/e2e。

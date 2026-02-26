@@ -7,6 +7,7 @@ import { BACKEND_BROADCAST_EVENTS } from "./contracts-consumer.ts";
 import {
   RoomActionError,
   RoomBlindConfigError,
+  RoomChipConfigError,
   RoomCreationError,
   RoomDisconnectError,
   RoomHandStateError,
@@ -374,6 +375,7 @@ function mapRoomErrorToStatus(
     | RoomCreationError
     | RoomActionError
     | RoomBlindConfigError
+    | RoomChipConfigError
     | RoomDisconnectError
     | RoomJoinError
     | RoomLeaveError
@@ -390,6 +392,7 @@ function mapRoomErrorToStatus(
     ROOM_NOT_FOUND: 404,
     PLAYER_NOT_FOUND: 404,
     ACTOR_NOT_FOUND: 404,
+    TARGET_PLAYER_NOT_FOUND: 404,
     ROOM_FULL: 409,
     ROOM_NOT_JOINABLE: 409,
     ROOM_NOT_WAITING: 409,
@@ -406,6 +409,7 @@ function mapRoomErrorToStatus(
     HAND_PHASE_OUT_OF_ORDER: 409,
     HAND_ALREADY_COMPLETE: 409,
     BLIND_VALUE_INVALID: 400,
+    CHIPS_VALUE_INVALID: 400,
     NOT_ACTOR_TURN: 409,
     ACTION_NOT_ALLOWED: 409,
     CHECK_NOT_ALLOWED: 409,
@@ -616,6 +620,7 @@ const server = createServer(async (req, res) => {
         "/api/rooms/leave",
         "/api/rooms/disconnect",
         "/api/rooms/blinds",
+        "/api/rooms/player-chips",
         "/api/rooms/start",
         "/api/rooms/action",
         "/api/rooms/advance-phase",
@@ -927,6 +932,50 @@ const server = createServer(async (req, res) => {
           return;
         }
 
+        if (url.pathname === "/api/rooms/player-chips") {
+          const { actorPlayerId, roomCode, targetPlayerId, chips } = body as {
+            actorPlayerId?: unknown;
+            roomCode?: unknown;
+            targetPlayerId?: unknown;
+            chips?: unknown;
+          };
+
+          if (typeof actorPlayerId !== "string") {
+            sendJson(res, 400, { error: "actorPlayerId must be a string." }, true);
+            return;
+          }
+
+          if (typeof roomCode !== "string") {
+            sendJson(res, 400, { error: "roomCode must be a string." }, true);
+            return;
+          }
+
+          if (typeof targetPlayerId !== "string") {
+            sendJson(res, 400, { error: "targetPlayerId must be a string." }, true);
+            return;
+          }
+
+          if (typeof chips !== "number") {
+            sendJson(res, 400, { error: "chips must be a number." }, true);
+            return;
+          }
+
+          const result = roomStore.setPlayerChips(actorPlayerId, roomCode, targetPlayerId, chips);
+          sendJson(res, 200, result, true);
+          const changedPlayer = result.players.find((player) => player.playerId === targetPlayerId);
+          publishRosterEvent({
+            requestId,
+            roomCode: result.roomCode,
+            eventType: "sync",
+            changedPlayerId: targetPlayerId,
+            changedDisplayName:
+              changedPlayer && typeof changedPlayer.displayName === "string"
+                ? changedPlayer.displayName
+                : undefined
+          });
+          return;
+        }
+
         if (url.pathname === "/api/rooms/start") {
           const { actorPlayerId, roomCode } = body as {
             actorPlayerId?: unknown;
@@ -1129,6 +1178,7 @@ const server = createServer(async (req, res) => {
           error instanceof RoomCreationError ||
           error instanceof RoomActionError ||
           error instanceof RoomBlindConfigError ||
+          error instanceof RoomChipConfigError ||
           error instanceof RoomDisconnectError ||
           error instanceof RoomJoinError ||
           error instanceof RoomLeaveError ||

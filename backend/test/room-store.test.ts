@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   RoomActionError,
   RoomBlindConfigError,
+  RoomChipConfigError,
   RoomCreationError,
   RoomDisconnectError,
   RoomHandStateError,
@@ -969,6 +970,130 @@ test("blind configuration is pre-game configurable, host-only, and locked once h
     () => roomStore.setBlindConfig(created.hostPlayerId, created.roomCode, 5, 10),
     (error: unknown) => {
       assert.ok(error instanceof RoomBlindConfigError);
+      assert.equal(error.code, "ROOM_NOT_WAITING");
+      return true;
+    }
+  );
+});
+
+test("blind configuration unlocks again after restart confirmation resolves", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700035",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1"
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "flop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "turn");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river");
+
+  const room = roomStore.getRoom(created.roomCode);
+  assert.ok(room?.handRuntime);
+  room!.state.street = "showdown";
+  room!.state.communityCards = ["Ah", "Kh", "Qh", "Jh", "2c"];
+  room!.state.pot = 2000;
+  room!.handRuntime!.holeCardsByPlayerId.set(created.hostPlayerId, ["Th", "9d"]);
+  room!.handRuntime!.holeCardsByPlayerId.set(joined.joinedPlayerId, ["Ac", "Ad"]);
+  room!.handRuntime!.pots = [
+    {
+      potIndex: 0,
+      kind: "main",
+      amount: 2000,
+      contributionCap: 1000,
+      contributorPlayerIds: [created.hostPlayerId, joined.joinedPlayerId],
+      eligiblePlayerIds: [created.hostPlayerId, joined.joinedPlayerId]
+    }
+  ];
+  const hostState = room!.state.players.find((player) => player.playerId === created.hostPlayerId);
+  const joinedState = room!.state.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.ok(hostState && joinedState);
+  hostState!.chips = 0;
+  joinedState!.chips = 0;
+
+  roomStore.resolveShowdown(created.hostPlayerId, created.roomCode);
+  const complete = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "showdown");
+  assert.ok(complete.restartPrompt);
+
+  assert.throws(
+    () => roomStore.setBlindConfig(created.hostPlayerId, created.roomCode, 30, 60),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomBlindConfigError);
+      assert.equal(error.code, "ROOM_NOT_WAITING");
+      return true;
+    }
+  );
+
+  roomStore.submitRestartDecision(created.hostPlayerId, created.roomCode);
+  const restarted = roomStore.submitRestartDecision(joined.joinedPlayerId, created.roomCode);
+  assert.equal(restarted.restartPrompt, null);
+
+  const configured = roomStore.setBlindConfig(created.hostPlayerId, created.roomCode, 30, 60);
+  assert.deepEqual(configured.blindConfig, { smallBlind: 30, bigBlind: 60 });
+});
+
+test("host can configure per-player chips before next hand start", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700036",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1"
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+
+  assert.throws(
+    () => roomStore.setPlayerChips(joined.joinedPlayerId, created.roomCode, created.hostPlayerId, 1200),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomChipConfigError);
+      assert.equal(error.code, "HOST_ONLY_ACTION");
+      return true;
+    }
+  );
+
+  assert.throws(
+    () => roomStore.setPlayerChips(created.hostPlayerId, created.roomCode, joined.joinedPlayerId, 0),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomChipConfigError);
+      assert.equal(error.code, "CHIPS_VALUE_INVALID");
+      return true;
+    }
+  );
+
+  assert.throws(
+    () => roomStore.setPlayerChips(created.hostPlayerId, created.roomCode, "missing-player", 800),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomChipConfigError);
+      assert.equal(error.code, "TARGET_PLAYER_NOT_FOUND");
+      return true;
+    }
+  );
+
+  let configured = roomStore.setPlayerChips(created.hostPlayerId, created.roomCode, created.hostPlayerId, 1500);
+  assert.equal(
+    configured.players.find((player) => player.playerId === created.hostPlayerId)?.chips,
+    1500
+  );
+
+  configured = roomStore.setPlayerChips(created.hostPlayerId, created.roomCode, joined.joinedPlayerId, 800);
+  assert.equal(
+    configured.players.find((player) => player.playerId === joined.joinedPlayerId)?.chips,
+    800
+  );
+
+  const started = roomStore.startGame(created.hostPlayerId, created.roomCode);
+  const startedHost = started.players.find((player) => player.playerId === created.hostPlayerId);
+  const startedJoined = started.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.equal(startedHost?.chips, 1490);
+  assert.equal(startedJoined?.chips, 780);
+
+  assert.throws(
+    () => roomStore.setPlayerChips(created.hostPlayerId, created.roomCode, joined.joinedPlayerId, 900),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomChipConfigError);
       assert.equal(error.code, "ROOM_NOT_WAITING");
       return true;
     }

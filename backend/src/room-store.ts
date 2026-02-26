@@ -108,6 +108,15 @@ export type RoomBlindConfigErrorCode =
   | "ROOM_NOT_WAITING"
   | "BLIND_VALUE_INVALID";
 
+export type RoomChipConfigErrorCode =
+  | "ROOM_CODE_INVALID"
+  | "ROOM_NOT_FOUND"
+  | "ACTOR_NOT_FOUND"
+  | "HOST_ONLY_ACTION"
+  | "ROOM_NOT_WAITING"
+  | "TARGET_PLAYER_NOT_FOUND"
+  | "CHIPS_VALUE_INVALID";
+
 export type RoomHandStateErrorCode =
   | "ROOM_CODE_INVALID"
   | "ROOM_NOT_FOUND"
@@ -205,6 +214,15 @@ export class RoomBlindConfigError extends Error {
   readonly code: RoomBlindConfigErrorCode;
 
   constructor(code: RoomBlindConfigErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export class RoomChipConfigError extends Error {
+  readonly code: RoomChipConfigErrorCode;
+
+  constructor(code: RoomChipConfigErrorCode, message: string) {
     super(message);
     this.code = code;
   }
@@ -505,6 +523,12 @@ export interface RoomStore {
     smallBlind: number,
     bigBlind: number
   ): RoomRosterSnapshot;
+  setPlayerChips(
+    actorPlayerId: string,
+    roomCode: string,
+    targetPlayerId: string,
+    chips: number
+  ): RoomRosterSnapshot;
   startGame(actorPlayerId: string, roomCode: string): StartGameResult;
   performAction(
     actorPlayerId: string,
@@ -668,6 +692,14 @@ function normalizeRoomCodeForBlindAction(rawRoomCode: string): string {
   return roomCode;
 }
 
+function normalizeRoomCodeForChipAction(rawRoomCode: string): string {
+  const roomCode = rawRoomCode.trim();
+  if (!/^\d{6}$/.test(roomCode)) {
+    throw new RoomChipConfigError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
+  }
+  return roomCode;
+}
+
 function normalizeRoomCodeForHandAction(rawRoomCode: string): string {
   const roomCode = rawRoomCode.trim();
   if (!/^\d{6}$/.test(roomCode)) {
@@ -748,6 +780,17 @@ function normalizeBlindConfig(smallBlind: number, bigBlind: number): BlindConfig
   }
 
   return { smallBlind, bigBlind };
+}
+
+function normalizePlayerChipAmount(chips: number): number {
+  if (!Number.isInteger(chips) || chips <= 0) {
+    throw new RoomChipConfigError(
+      "CHIPS_VALUE_INVALID",
+      "Player chips must be a positive integer."
+    );
+  }
+
+  return chips;
 }
 
 function getExpectedNextActions(street: Street, roomStatus: RoomStatus): HandExpectedAction[] {
@@ -912,6 +955,13 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       .filter((player) => player.isConnected && player.chips > 0)
       .slice()
       .sort((left, right) => left.seatIndex - right.seatIndex);
+  }
+
+  function canConfigurePreHand(room: RoomRecord): boolean {
+    return (
+      room.status === "waiting" ||
+      (room.status === "in-hand" && room.state.street === "complete" && !room.restartPrompt)
+    );
   }
 
   function shouldRequireRestartPromptAfterSettlement(
@@ -1976,14 +2026,61 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       throw new RoomBlindConfigError("HOST_ONLY_ACTION", "Only host may configure blind values.");
     }
 
-    if (room.status !== "waiting") {
+    if (!canConfigurePreHand(room)) {
       throw new RoomBlindConfigError(
         "ROOM_NOT_WAITING",
-        "Blind values can only be configured before the game starts."
+        "Blind values can only be configured before the next hand starts."
       );
     }
 
     room.state.blindConfig = normalizedBlindConfig;
+    refreshRoomLifecycle(room, true);
+    return buildRosterSnapshot(room);
+  }
+
+  function setPlayerChips(
+    actorPlayerId: string,
+    roomCode: string,
+    targetPlayerId: string,
+    chips: number
+  ): RoomRosterSnapshot {
+    const normalizedRoomCode = normalizeRoomCodeForChipAction(roomCode);
+    const normalizedChips = normalizePlayerChipAmount(chips);
+
+    const room = roomsByCode.get(normalizedRoomCode);
+    if (!room) {
+      throw new RoomChipConfigError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    const actor = room.state.players.find((player) => player.playerId === actorPlayerId && player.isConnected);
+    if (!actor) {
+      throw new RoomChipConfigError("ACTOR_NOT_FOUND", "Acting player is not active in this room.");
+    }
+
+    if (actor.playerId !== room.hostPlayerId) {
+      throw new RoomChipConfigError("HOST_ONLY_ACTION", "Only host may configure player chips.");
+    }
+
+    if (!canConfigurePreHand(room)) {
+      throw new RoomChipConfigError(
+        "ROOM_NOT_WAITING",
+        "Player chips can only be configured before the next hand starts."
+      );
+    }
+
+    const target = room.state.players.find(
+      (player) => player.playerId === targetPlayerId && player.isConnected
+    );
+    if (!target) {
+      throw new RoomChipConfigError(
+        "TARGET_PLAYER_NOT_FOUND",
+        "Target player is not active in this room."
+      );
+    }
+
+    target.chips = normalizedChips;
+    target.hasFolded = false;
+    target.isAllIn = false;
     refreshRoomLifecycle(room, true);
     return buildRosterSnapshot(room);
   }
@@ -2684,6 +2781,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     leaveRoom,
     disconnectPlayer,
     setBlindConfig,
+    setPlayerChips,
     startGame,
     performAction,
     advanceHandPhase,
