@@ -97,6 +97,7 @@ export type RoomHostControlErrorCode =
   | "ACTOR_NOT_FOUND"
   | "HOST_ONLY_ACTION"
   | "INVALID_PLAYER_COUNT_TO_START"
+  | "RESTART_DECISION_REQUIRED"
   | "ROOM_NOT_WAITING";
 
 export type RoomBlindConfigErrorCode =
@@ -155,6 +156,14 @@ export type RoomReconnectErrorCode =
   | "DISPLAY_NAME_TOO_LONG"
   | "DISPLAY_NAME_INVALID_CHARACTERS"
   | "DISPLAY_NAME_MISMATCH";
+
+export type RoomRestartDecisionErrorCode =
+  | "ROOM_CODE_INVALID"
+  | "ROOM_NOT_FOUND"
+  | "ACTOR_NOT_FOUND"
+  | "ROOM_NOT_IN_HAND"
+  | "RESTART_NOT_REQUIRED"
+  | "RESTART_ALREADY_CONFIRMED";
 
 export class RoomCreationError extends Error {
   readonly code: RoomCreationErrorCode;
@@ -237,6 +246,15 @@ export class RoomReconnectError extends Error {
   }
 }
 
+export class RoomRestartDecisionError extends Error {
+  readonly code: RoomRestartDecisionErrorCode;
+
+  constructor(code: RoomRestartDecisionErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 export interface RoomRosterPlayer {
   playerId: string;
   displayName: string;
@@ -285,6 +303,15 @@ export interface ShowdownSummary {
   totalPayoutByPlayerId: Record<string, number>;
 }
 
+export type RestartReason = "cannot_continue";
+
+export interface RestartPromptSnapshot {
+  reason: RestartReason;
+  message: string;
+  requiredPlayerIds: string[];
+  readyPlayerIds: string[];
+}
+
 export interface RoomRosterSnapshot {
   roomCode: string;
   roomStatus: RoomStatus;
@@ -307,6 +334,7 @@ export interface RoomRosterSnapshot {
   pendingActionPlayerIds: string[];
   pots: PotBreakdown[];
   showdownSummary: ShowdownSummary | null;
+  restartPrompt: RestartPromptSnapshot | null;
   expectedNextActions: HandExpectedAction[];
   playerCount: number;
   players: RoomRosterPlayer[];
@@ -354,6 +382,12 @@ interface HandRuntime {
   showdownSummary: ShowdownSummary | null;
 }
 
+interface RestartPromptState {
+  reason: RestartReason;
+  requiredPlayerIds: Set<string>;
+  readyPlayerIds: Set<string>;
+}
+
 export interface RoomRecord {
   roomCode: string;
   hostPlayerId: string;
@@ -367,6 +401,7 @@ export interface RoomRecord {
   state: RoomStateSnapshot;
   handRuntime: HandRuntime | null;
   dealerButtonSeatIndex: number | null;
+  restartPrompt: RestartPromptState | null;
   reconnectTokenByPlayerId: Map<string, string>;
   playerIdByReconnectToken: Map<string, string>;
   lastAppliedActionSequenceByPlayerId: Map<string, number>;
@@ -440,6 +475,12 @@ export interface DisconnectPlayerResult extends RoomRosterSnapshot {
   changedConnectionState: boolean;
 }
 
+export interface RestartDecisionResult extends RoomRosterSnapshot {
+  restartedByPlayerId: string;
+  restartedByDisplayName: string;
+  restartApplied: boolean;
+}
+
 interface RoomStoreOptions {
   nextRoomCode?: () => string;
   nowMs?: () => number;
@@ -477,6 +518,7 @@ export interface RoomStore {
     expectedCurrentStreet: string
   ): AdvanceHandPhaseResult;
   resolveShowdown(actorPlayerId: string, roomCode: string): ResolveShowdownResult;
+  submitRestartDecision(actorPlayerId: string, roomCode: string): RestartDecisionResult;
   getPlayerHandView(actorPlayerId: string, roomCode: string): PlayerHandViewSnapshot;
   dissolveRoom(actorPlayerId: string, roomCode: string): DissolveRoomResult;
   cleanupIdleRooms(idleTimeoutMs: number): string[];
@@ -642,6 +684,14 @@ function normalizeRoomCodeForAction(rawRoomCode: string): string {
   return roomCode;
 }
 
+function normalizeRoomCodeForRestartDecision(rawRoomCode: string): string {
+  const roomCode = rawRoomCode.trim();
+  if (!/^\d{6}$/.test(roomCode)) {
+    throw new RoomRestartDecisionError("ROOM_CODE_INVALID", "Room key must be exactly six numeric digits.");
+  }
+  return roomCode;
+}
+
 function normalizeActionSequenceMarker(actionSequenceMarker: number): number {
   if (!Number.isInteger(actionSequenceMarker) || actionSequenceMarker <= 0) {
     throw new RoomActionError(
@@ -798,6 +848,128 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     }
   }
 
+  function buildRestartPromptSnapshot(room: RoomRecord): RestartPromptSnapshot | null {
+    const prompt = room.restartPrompt;
+    if (!prompt) {
+      return null;
+    }
+
+    const requiredPlayerIds = room.state.players
+      .filter((player) => player.isConnected && prompt.requiredPlayerIds.has(player.playerId))
+      .slice()
+      .sort((left, right) => left.seatIndex - right.seatIndex)
+      .map((player) => player.playerId);
+    const requiredSet = new Set(requiredPlayerIds);
+    const readyPlayerIds = room.state.players
+      .filter((player) => requiredSet.has(player.playerId) && prompt.readyPlayerIds.has(player.playerId))
+      .slice()
+      .sort((left, right) => left.seatIndex - right.seatIndex)
+      .map((player) => player.playerId);
+
+    if (requiredPlayerIds.length === 0) {
+      return null;
+    }
+
+    const reasonMessageByReason: Record<RestartReason, string> = {
+      cannot_continue: "Current table cannot continue with remaining stacks. All players must confirm restart."
+    };
+
+    return {
+      reason: prompt.reason,
+      message: reasonMessageByReason[prompt.reason],
+      requiredPlayerIds,
+      readyPlayerIds
+    };
+  }
+
+  function pruneRestartPromptState(room: RoomRecord): void {
+    const prompt = room.restartPrompt;
+    if (!prompt) {
+      return;
+    }
+
+    const connectedPlayerIdSet = new Set(
+      room.state.players.filter((player) => player.isConnected).map((player) => player.playerId)
+    );
+    for (const playerId of [...prompt.requiredPlayerIds]) {
+      if (!connectedPlayerIdSet.has(playerId)) {
+        prompt.requiredPlayerIds.delete(playerId);
+      }
+    }
+    for (const playerId of [...prompt.readyPlayerIds]) {
+      if (!prompt.requiredPlayerIds.has(playerId)) {
+        prompt.readyPlayerIds.delete(playerId);
+      }
+    }
+
+    if (prompt.requiredPlayerIds.size === 0) {
+      room.restartPrompt = null;
+    }
+  }
+
+  function getConnectedPlayersWithChips(room: RoomRecord): RoomStateSnapshot["players"] {
+    return room.state.players
+      .filter((player) => player.isConnected && player.chips > 0)
+      .slice()
+      .sort((left, right) => left.seatIndex - right.seatIndex);
+  }
+
+  function shouldRequireRestartPromptAfterSettlement(
+    room: RoomRecord,
+    connectedBeforeSettlement: Set<string>
+  ): boolean {
+    const connectedParticipants = room.state.players.filter((player) =>
+      connectedBeforeSettlement.has(player.playerId)
+    );
+    if (connectedParticipants.length < 2) {
+      return false;
+    }
+    const participantsWithChips = connectedParticipants.filter((player) => player.chips > 0);
+    return participantsWithChips.length <= 1;
+  }
+
+  function maybeApplyRestartWhenReady(room: RoomRecord): boolean {
+    const prompt = room.restartPrompt;
+    if (!prompt) {
+      return false;
+    }
+
+    pruneRestartPromptState(room);
+    if (!room.restartPrompt) {
+      return false;
+    }
+
+    if (room.restartPrompt.requiredPlayerIds.size < 2) {
+      return false;
+    }
+
+    for (const playerId of room.restartPrompt.requiredPlayerIds) {
+      if (!room.restartPrompt.readyPlayerIds.has(playerId)) {
+        return false;
+      }
+    }
+
+    for (const player of room.state.players) {
+      if (!room.restartPrompt.requiredPlayerIds.has(player.playerId)) {
+        continue;
+      }
+      player.chips = room.buyInChips;
+      player.hasFolded = false;
+      player.isAllIn = false;
+      player.isConnected = true;
+    }
+
+    room.state.pot = 0;
+    room.state.highestBet = 0;
+    room.state.actingPlayerId = null;
+    room.state.communityCards = [];
+    room.state.street = "complete";
+    room.handRuntime = null;
+    room.lastAppliedActionSequenceByPlayerId.clear();
+    room.restartPrompt = null;
+    return true;
+  }
+
   function buildRosterSnapshot(room: RoomRecord): RoomRosterSnapshot {
     const runtime = room.handRuntime;
     const currentBetByPlayerId: Record<string, number> = {};
@@ -874,6 +1046,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       pendingActionPlayerIds,
       pots,
       showdownSummary,
+      restartPrompt: buildRestartPromptSnapshot(room),
       expectedNextActions: getExpectedNextActions(room.state.street, room.status),
       playerCount: room.state.players.filter((player) => player.isConnected).length,
       players: room.state.players.map((player) => ({
@@ -944,6 +1117,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       state,
       handRuntime: null,
       dealerButtonSeatIndex: null,
+      restartPrompt: null,
       reconnectTokenByPlayerId: new Map<string, string>(),
       playerIdByReconnectToken: new Map<string, string>(),
       lastAppliedActionSequenceByPlayerId: new Map<string, number>()
@@ -1091,7 +1265,9 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       throw new RoomLeaveError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
     }
 
-    if (room.status !== "waiting") {
+    const canLeaveDuringRestartPrompt =
+      room.status === "in-hand" && room.state.street === "complete" && !!room.restartPrompt;
+    if (room.status !== "waiting" && !canLeaveDuringRestartPrompt) {
       throw new RoomLeaveError("ROOM_NOT_WAITING", "Cannot leave room after game has started.");
     }
 
@@ -1100,11 +1276,17 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       throw new RoomLeaveError("PLAYER_NOT_FOUND", "Player is not active in this room.");
     }
 
-    if (player.playerId === room.hostPlayerId) {
+    if (player.playerId === room.hostPlayerId && room.status === "waiting") {
       throw new RoomLeaveError("HOST_LEAVE_NOT_ALLOWED", "Host cannot leave room in waiting state.");
     }
 
     player.isConnected = false;
+    if (room.restartPrompt) {
+      room.restartPrompt.requiredPlayerIds.delete(player.playerId);
+      room.restartPrompt.readyPlayerIds.delete(player.playerId);
+      pruneRestartPromptState(room);
+      maybeApplyRestartWhenReady(room);
+    }
     ensureConnectedHost(room);
     refreshRoomLifecycle(room, true);
 
@@ -1153,6 +1335,12 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       }
 
       recomputePotBreakdown(room, runtime);
+    }
+    if (room.restartPrompt) {
+      room.restartPrompt.requiredPlayerIds.delete(player.playerId);
+      room.restartPrompt.readyPlayerIds.delete(player.playerId);
+      pruneRestartPromptState(room);
+      maybeApplyRestartWhenReady(room);
     }
     ensureConnectedHost(room);
     refreshRoomLifecycle(room, true);
@@ -1619,10 +1807,18 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     for (const player of room.state.players) {
       const payout = showdownSummary.totalPayoutByPlayerId[player.playerId] ?? 0;
       player.chips += payout;
-
       if (player.chips <= 0) {
         player.chips = 0;
-        player.isConnected = false;
+      }
+    }
+
+    const requiresRestartPrompt = shouldRequireRestartPromptAfterSettlement(room, connectedBeforeSettlement);
+
+    for (const player of room.state.players) {
+      if (player.chips <= 0) {
+        const preserveConnectionForRestart =
+          requiresRestartPrompt && connectedBeforeSettlement.has(player.playerId);
+        player.isConnected = preserveConnectionForRestart ? true : false;
         player.hasFolded = true;
         player.isAllIn = true;
         continue;
@@ -1632,19 +1828,18 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       player.isAllIn = false;
     }
 
-    const shouldResetHeadsUpAfterBust =
-      room.state.players.length === 2 &&
-      connectedBeforeSettlement.size === 2 &&
-      room.state.players.every((player) => connectedBeforeSettlement.has(player.playerId)) &&
-      room.state.players.some((player) => player.chips === 0);
-
-    if (shouldResetHeadsUpAfterBust) {
-      for (const player of room.state.players) {
-        player.chips = room.buyInChips;
-        player.isConnected = true;
-        player.hasFolded = false;
-        player.isAllIn = false;
-      }
+    if (requiresRestartPrompt) {
+      const requiredPlayerIds = room.state.players
+        .filter((player) => player.isConnected && connectedBeforeSettlement.has(player.playerId))
+        .map((player) => player.playerId);
+      room.restartPrompt = {
+        reason: "cannot_continue",
+        requiredPlayerIds: new Set(requiredPlayerIds),
+        readyPlayerIds: new Set<string>()
+      };
+      pruneRestartPromptState(room);
+    } else {
+      room.restartPrompt = null;
     }
 
     ensureConnectedHost(room);
@@ -1819,12 +2014,19 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
       );
     }
 
-    const connectedPlayers = getConnectedPlayersSorted(room);
+    if (canStartFromComplete && room.restartPrompt) {
+      throw new RoomHostControlError(
+        "RESTART_DECISION_REQUIRED",
+        "All connected players must choose restart or leave before starting next hand."
+      );
+    }
+
+    const connectedPlayers = getConnectedPlayersWithChips(room);
     const connectedCount = connectedPlayers.length;
     if (connectedCount < MIN_PLAYERS_TO_START || connectedCount > MAX_PLAYERS_PER_ROOM) {
       throw new RoomHostControlError(
         "INVALID_PLAYER_COUNT_TO_START",
-        "Game can start only when connected players are between 2 and 9."
+        "Game can start only when connected players with chips are between 2 and 9."
       );
     }
 
@@ -1833,6 +2035,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     room.state.street = "preflop";
     room.state.communityCards = [];
     room.handRuntime = null;
+    room.restartPrompt = null;
     const canReuseDealerButton =
       canStartFromComplete &&
       room.dealerButtonSeatIndex !== null &&
@@ -2260,6 +2463,68 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     };
   }
 
+  function submitRestartDecision(actorPlayerId: string, roomCode: string): RestartDecisionResult {
+    const normalizedRoomCode = normalizeRoomCodeForRestartDecision(roomCode);
+    const room = roomsByCode.get(normalizedRoomCode);
+
+    if (!room) {
+      throw new RoomRestartDecisionError("ROOM_NOT_FOUND", "Room key does not exist or room is closed.");
+    }
+
+    const actor = room.state.players.find((player) => player.playerId === actorPlayerId && player.isConnected);
+    if (!actor) {
+      throw new RoomRestartDecisionError("ACTOR_NOT_FOUND", "Acting player is not active in this room.");
+    }
+
+    if (room.status !== "in-hand" || room.state.street !== "complete") {
+      throw new RoomRestartDecisionError(
+        "ROOM_NOT_IN_HAND",
+        "Restart confirmation is only available after a completed hand."
+      );
+    }
+
+    if (!room.restartPrompt) {
+      throw new RoomRestartDecisionError(
+        "RESTART_NOT_REQUIRED",
+        "Restart confirmation is not required for this table state."
+      );
+    }
+
+    pruneRestartPromptState(room);
+    if (!room.restartPrompt) {
+      throw new RoomRestartDecisionError(
+        "RESTART_NOT_REQUIRED",
+        "Restart confirmation is not required for this table state."
+      );
+    }
+
+    if (!room.restartPrompt.requiredPlayerIds.has(actor.playerId)) {
+      throw new RoomRestartDecisionError(
+        "RESTART_NOT_REQUIRED",
+        "This player is not required for restart confirmation."
+      );
+    }
+
+    if (room.restartPrompt.readyPlayerIds.has(actor.playerId)) {
+      throw new RoomRestartDecisionError(
+        "RESTART_ALREADY_CONFIRMED",
+        "Player already confirmed restart for this table."
+      );
+    }
+
+    room.restartPrompt.readyPlayerIds.add(actor.playerId);
+    const restartApplied = maybeApplyRestartWhenReady(room);
+    refreshRoomLifecycle(room, true);
+
+    const roster = buildRosterSnapshot(room);
+    return {
+      ...roster,
+      restartedByPlayerId: actor.playerId,
+      restartedByDisplayName: actor.displayName,
+      restartApplied
+    };
+  }
+
   function getPlayerHandView(actorPlayerId: string, roomCode: string): PlayerHandViewSnapshot {
     const normalizedRoomCode = normalizeRoomCodeForHandAction(roomCode);
     const room = roomsByCode.get(normalizedRoomCode);
@@ -2423,6 +2688,7 @@ export function createRoomStore(options: RoomStoreOptions = {}): RoomStore {
     performAction,
     advanceHandPhase,
     resolveShowdown,
+    submitRestartDecision,
     getPlayerHandView,
     dissolveRoom,
     cleanupIdleRooms,

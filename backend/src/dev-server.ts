@@ -13,6 +13,7 @@ import {
   RoomHostControlError,
   RoomJoinError,
   RoomLeaveError,
+  RoomRestartDecisionError,
   RoomReconnectError,
   createRoomStore
 } from "./room-store.ts";
@@ -245,7 +246,8 @@ function publishRosterEvent(params: {
     | "start"
     | "phase"
     | "action"
-    | "showdown";
+    | "showdown"
+    | "restart";
   changedPlayerId?: string;
   changedDisplayName?: string;
   actionType?: string;
@@ -375,6 +377,7 @@ function mapRoomErrorToStatus(
     | RoomDisconnectError
     | RoomJoinError
     | RoomLeaveError
+    | RoomRestartDecisionError
     | RoomReconnectError
     | RoomHostControlError
     | RoomHandStateError
@@ -391,6 +394,9 @@ function mapRoomErrorToStatus(
     ROOM_NOT_JOINABLE: 409,
     ROOM_NOT_WAITING: 409,
     ROOM_NOT_IN_HAND: 409,
+    RESTART_DECISION_REQUIRED: 409,
+    RESTART_NOT_REQUIRED: 409,
+    RESTART_ALREADY_CONFIRMED: 409,
     HAND_NOT_INITIALIZED: 409,
     DECK_EXHAUSTED: 500,
     HOST_LEAVE_NOT_ALLOWED: 409,
@@ -614,6 +620,7 @@ const server = createServer(async (req, res) => {
         "/api/rooms/action",
         "/api/rooms/advance-phase",
         "/api/rooms/resolve-showdown",
+        "/api/rooms/restart",
         "/api/rooms/dissolve"
       ].includes(url.pathname)
     ) {
@@ -1062,6 +1069,34 @@ const server = createServer(async (req, res) => {
           return;
         }
 
+        if (url.pathname === "/api/rooms/restart") {
+          const { actorPlayerId, roomCode } = body as {
+            actorPlayerId?: unknown;
+            roomCode?: unknown;
+          };
+
+          if (typeof actorPlayerId !== "string") {
+            sendJson(res, 400, { error: "actorPlayerId must be a string." }, true);
+            return;
+          }
+
+          if (typeof roomCode !== "string") {
+            sendJson(res, 400, { error: "roomCode must be a string." }, true);
+            return;
+          }
+
+          const result = roomStore.submitRestartDecision(actorPlayerId, roomCode);
+          sendJson(res, 200, result, true);
+          publishRosterEvent({
+            requestId,
+            roomCode: result.roomCode,
+            eventType: "restart",
+            changedPlayerId: result.restartedByPlayerId,
+            changedDisplayName: result.restartedByDisplayName
+          });
+          return;
+        }
+
         const { actorPlayerId, roomCode } = body as {
           actorPlayerId?: unknown;
           roomCode?: unknown;
@@ -1097,6 +1132,7 @@ const server = createServer(async (req, res) => {
           error instanceof RoomDisconnectError ||
           error instanceof RoomJoinError ||
           error instanceof RoomLeaveError ||
+          error instanceof RoomRestartDecisionError ||
           error instanceof RoomReconnectError ||
           error instanceof RoomHostControlError ||
           error instanceof RoomHandStateError

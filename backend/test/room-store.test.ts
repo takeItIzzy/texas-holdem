@@ -1423,7 +1423,7 @@ test("complete hand settles payouts, busts zero-chip players, and allows next ha
   assert.equal(nextRoom?.handRuntime?.holeCardsByPlayerId.has(p1.joinedPlayerId), false);
 });
 
-test("heads-up complete auto-resets both stacks after bust so game can restart", () => {
+test("heads-up complete requires restart confirmations before stacks reset for next hand", () => {
   const roomStore = createRoomStore({
     nextRoomCode: () => "700031",
     nextHostPlayerId: () => "host-1",
@@ -1476,17 +1476,95 @@ test("heads-up complete auto-resets both stacks after bust so game can restart",
   assert.equal(complete.playerCount, 2);
   const completedHost = complete.players.find((player) => player.playerId === created.hostPlayerId);
   const completedJoined = complete.players.find((player) => player.playerId === joined.joinedPlayerId);
-  assert.equal(completedHost?.chips, 1000);
-  assert.equal(completedJoined?.chips, 1000);
+  assert.equal(completedHost?.chips, 2000);
+  assert.equal(completedJoined?.chips, 0);
   assert.equal(completedHost?.isConnected, true);
   assert.equal(completedJoined?.isConnected, true);
+  assert.ok(complete.restartPrompt);
+  assert.deepEqual(complete.restartPrompt?.requiredPlayerIds, [created.hostPlayerId, joined.joinedPlayerId]);
+  assert.deepEqual(complete.restartPrompt?.readyPlayerIds, []);
 
   const joinedViewAtComplete = roomStore.getPlayerHandView(joined.joinedPlayerId, created.roomCode);
   assert.equal(joinedViewAtComplete.holeCards.length, 2);
 
+  assert.throws(
+    () => roomStore.startGame(created.hostPlayerId, created.roomCode),
+    (error: unknown) => {
+      assert.ok(error instanceof RoomHostControlError);
+      assert.equal(error.code, "RESTART_DECISION_REQUIRED");
+      return true;
+    }
+  );
+
+  const hostRestart = roomStore.submitRestartDecision(created.hostPlayerId, created.roomCode);
+  assert.equal(hostRestart.restartApplied, false);
+  assert.deepEqual(hostRestart.restartPrompt?.readyPlayerIds, [created.hostPlayerId]);
+
+  const joinedRestart = roomStore.submitRestartDecision(joined.joinedPlayerId, created.roomCode);
+  assert.equal(joinedRestart.restartApplied, true);
+  assert.equal(joinedRestart.restartPrompt, null);
+  const restartedHost = joinedRestart.players.find((player) => player.playerId === created.hostPlayerId);
+  const restartedJoined = joinedRestart.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.equal(restartedHost?.chips, 1000);
+  assert.equal(restartedJoined?.chips, 1000);
+  assert.equal(restartedHost?.isConnected, true);
+  assert.equal(restartedJoined?.isConnected, true);
+
   const nextHand = roomStore.startGame(created.hostPlayerId, created.roomCode);
   assert.equal(nextHand.handNumber, 2);
   assert.equal(nextHand.playerCount, 2);
+});
+
+test("host can leave during complete-state restart prompt and host role reassigns", () => {
+  const roomStore = createRoomStore({
+    nextRoomCode: () => "700033",
+    nextHostPlayerId: () => "host-1",
+    nextPlayerId: () => "player-1"
+  });
+
+  const created = roomStore.createRoom("Host");
+  const joined = roomStore.joinRoom("P1", created.roomCode);
+
+  roomStore.startGame(created.hostPlayerId, created.roomCode);
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "preflop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "flop");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "turn");
+  roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "river");
+
+  const room = roomStore.getRoom(created.roomCode);
+  assert.ok(room?.handRuntime);
+  room!.state.street = "showdown";
+  room!.state.communityCards = ["Ah", "Kh", "Qh", "Jh", "2c"];
+  room!.state.pot = 2000;
+  room!.handRuntime!.holeCardsByPlayerId.set(created.hostPlayerId, ["Th", "9d"]);
+  room!.handRuntime!.holeCardsByPlayerId.set(joined.joinedPlayerId, ["Ac", "Ad"]);
+  room!.handRuntime!.pots = [
+    {
+      potIndex: 0,
+      kind: "main",
+      amount: 2000,
+      contributionCap: 1000,
+      contributorPlayerIds: [created.hostPlayerId, joined.joinedPlayerId],
+      eligiblePlayerIds: [created.hostPlayerId, joined.joinedPlayerId]
+    }
+  ];
+  const hostState = room!.state.players.find((player) => player.playerId === created.hostPlayerId);
+  const joinedState = room!.state.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.ok(hostState && joinedState);
+  hostState!.chips = 0;
+  joinedState!.chips = 0;
+
+  roomStore.resolveShowdown(created.hostPlayerId, created.roomCode);
+  const complete = roomStore.advanceHandPhase(created.hostPlayerId, created.roomCode, "showdown");
+  assert.equal(complete.street, "complete");
+  assert.ok(complete.restartPrompt);
+
+  const left = roomStore.leaveRoom(created.hostPlayerId, created.roomCode);
+  assert.equal(left.leftPlayerId, created.hostPlayerId);
+  const leftHost = left.players.find((player) => player.playerId === created.hostPlayerId);
+  const newHost = left.players.find((player) => player.playerId === joined.joinedPlayerId);
+  assert.equal(leftHost?.isConnected, false);
+  assert.equal(newHost?.isHost, true);
 });
 
 test("complete hand reassigns host when previous host busts", () => {

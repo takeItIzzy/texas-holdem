@@ -2763,3 +2763,95 @@ Next candidate features:
 Open risks/blockers:
 - Local port binding in this sandbox still requires elevation for baseline/dev/e2e checks.
 - `feature_list.json` immutability validator not applicable in this maintenance session because no `passes` flip was performed.
+
+# Session 2026-02-26 16:28 CST (restart-decision flow for cannot-continue tables)
+Goal:
+- 修复“一方筹码归零即双方重置 1000”的不合理行为。
+- 仅在牌桌无法继续时触发重开决策（例如仅剩 1 名有筹码玩家）。
+- 重开前弹出全员确认弹窗，玩家可选择“离开房间”或“同意重开”。
+
+Current baseline check:
+- init.sh: pass（沙箱端口绑定 `EPERM` 后提权重跑通过）
+- smoke test: pass
+
+Session control:
+- SESSION_BASE_COMMIT: 32ee435902c6ae3de2271cbbff5a68960ef780ef
+- SESSION_SCOPE_PATHS:
+  - backend/src/room-store.ts
+  - backend/src/dev-server.ts
+  - backend/test/room-store.test.ts
+  - frontend/src/dev-preview.ts
+  - claude-progress.txt
+
+Work completed:
+- 后端重开机制改造（room-store）：
+  - 删除“结算后自动把双方筹码重置买入额”的旧逻辑。
+  - 新增 `restartPrompt` 状态、`submitRestartDecision` 接口与错误码体系。
+  - 仅在结算后检测到“当前参与并在线的玩家中，筹码>0 的人数 <= 1”时进入重开确认状态。
+  - `startGame` 在存在 `restartPrompt` 时阻止开新手牌（返回 `RESTART_DECISION_REQUIRED`）。
+  - 全体 required 玩家确认后才真正重置筹码到买入额并清理手牌运行态。
+  - 重开确认阶段允许玩家离开；离开/断线会从 required 集合剔除并重新评估是否可应用重开。
+- 后端 API/事件（dev-server）：
+  - 新增 `POST /api/rooms/restart`。
+  - SSE roster 事件新增 `eventType: "restart"`。
+  - 新增重开相关错误码到 HTTP 409 映射。
+- 前端 UI（dev-preview）：
+  - 新增拟物化重开弹窗（与牌桌风格一致）：提示“本桌已无法继续”，展示确认进度。
+  - 新增“离开房间 / 同意重开”按钮及禁用态、确认态文案。
+  - 当 `restartPrompt` 存在时禁用“开始下一手”，按钮文案改为“等待重开确认”。
+  - 接入 `/api/rooms/restart` 调用与 `restart` SSE 事件提示。
+- 回归测试（backend）：
+  - 新增 heads-up 场景：完成本局后不自动重置、需双方确认后才重置并可开下一手。
+  - 新增场景：重开确认阶段房主可离开且房主角色正确转移。
+
+Verification evidence:
+- commands: npm run test --workspace backend
+- key outputs: backend tests passed (`40/40`)
+- commands: npm run test --workspace frontend
+- key outputs: frontend tests passed (`2/2`)
+- commands: npm run build --workspace frontend
+- key outputs: frontend build passed
+- commands: npm run test
+- key outputs: shared/backend/frontend suites all passed
+- commands: npm run build
+- key outputs: shared/backend/frontend build checks all passed
+- commands: UI e2e tool fallback order attempts
+- key outputs:
+  - playwright-mcp unavailable in this runtime toolset
+  - puppeteer-mcp unavailable in this runtime toolset
+  - chrome-devtools-mcp succeeded
+- commands: chrome-devtools-mcp end-to-end manual automation (host + player)
+- key outputs:
+  - heads-up 完成本局后双方看到重开弹窗，初始进度 `0/2`
+  - 一方确认后进度变 `1/2`，按钮变为“已确认重开”
+  - 双方确认后弹窗关闭，双方筹码重置为 `1000/1000`
+  - 房主“开始下一手”恢复可用
+- commands: bash init.sh
+- key outputs: baseline smoke passed
+- commands: bash scripts/validate_feature_list_edits.sh --self-check
+- key outputs: pass
+- commands: bash scripts/validate_feature_list_edits.sh --after feature_list.json --feature-id F-026
+- key outputs: failed with `Expected exactly one passes change (false -> true), but found 0`（本次为维护修复会话，未执行 feature pass flip）
+
+Files changed:
+- backend/src/room-store.ts
+- backend/src/dev-server.ts
+- backend/test/room-store.test.ts
+- frontend/src/dev-preview.ts
+- claude-progress.txt
+
+Git commit:
+- pending
+
+Next candidate features:
+- none（`feature_list.json` 当前全部 `passes=true`）
+
+Open risks/blockers:
+- 沙箱端口绑定限制仍要求提权运行基线/dev/e2e。
+
+Session addendum:
+- 前端房间页 SAFE_ERROR_MESSAGE_BY_CODE 补齐重开错误码（RESTART_DECISION_REQUIRED / RESTART_NOT_REQUIRED / RESTART_ALREADY_CONFIRMED），避免重开接口失败时落入泛化提示。
+- Re-verified:
+  - npm run test --workspace frontend: pass (2/2)
+  - npm run build --workspace frontend: pass
+  - bash init.sh: pass（提权）

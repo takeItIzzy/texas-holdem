@@ -202,6 +202,96 @@ button[disabled] {
   color: var(--danger);
   font-size: 0.86rem;
 }
+.restart-modal {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 11000;
+  background:
+    radial-gradient(circle at 30% 20%, rgba(246, 218, 154, 0.24) 0%, rgba(18, 10, 6, 0.9) 72%),
+    linear-gradient(170deg, rgba(15, 9, 6, 0.44) 0%, rgba(15, 9, 6, 0.86) 100%);
+}
+.restart-modal[hidden] {
+  display: none;
+}
+.restart-modal__card {
+  width: min(100%, 27rem);
+  border: 1px solid #8a6745;
+  border-radius: 1rem;
+  padding: 0.95rem;
+  background:
+    linear-gradient(180deg, #f4e3ca 0%, #e8ccab 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -7px 14px rgba(99, 63, 35, 0.14),
+    0 16px 34px rgba(0, 0, 0, 0.42);
+  color: #3f2919;
+}
+.restart-modal__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 0.2rem 0.56rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #f4d58f 0%, #dca34d 100%);
+  color: #5e3613;
+  border: 1px solid rgba(121, 72, 28, 0.38);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 217, 0.76),
+    0 1px 0 rgba(108, 70, 36, 0.2);
+}
+.restart-modal__title {
+  margin: 0.55rem 0 0.25rem;
+  font-size: 1.12rem;
+  color: #3d2616;
+}
+.restart-modal__copy {
+  margin: 0;
+  color: #5e4330;
+  font-size: 0.9rem;
+  line-height: 1.42;
+}
+.restart-modal__meter {
+  margin-top: 0.72rem;
+  border: 1px solid rgba(129, 90, 54, 0.38);
+  border-radius: 0.72rem;
+  background: rgba(255, 248, 234, 0.56);
+  padding: 0.52rem 0.58rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.74);
+  font-size: 0.84rem;
+  color: #573a27;
+}
+.restart-modal__actions {
+  margin-top: 0.78rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.restart-modal__btn {
+  border: 1px solid #8f6f4d;
+  border-radius: 0.72rem;
+  background: linear-gradient(180deg, #fdf5e7 0%, #e7cfaf 100%);
+  color: #4a3020;
+  font-size: 0.88rem;
+  font-weight: 700;
+  padding: 0.6rem 0.52rem;
+  box-shadow: 0 2px 0 rgba(112, 73, 38, 0.24);
+}
+.restart-modal__btn--primary {
+  background: linear-gradient(180deg, #dc6f34 0%, #aa4a19 100%);
+  border-color: #7a2f0d;
+  color: #fff7ee;
+}
+.restart-modal__btn[disabled] {
+  opacity: 0.6;
+}
 .winner-celebration {
   position: fixed;
   inset: 0;
@@ -1143,6 +1233,9 @@ ${renderApiBaseScript()}
     INVALID_RAISE_AMOUNT: "加注金额不符合当前状态。",
     INSUFFICIENT_CHIPS: "筹码不足，无法执行该操作。",
     BLIND_VALUE_INVALID: "盲注必须为正整数，且小盲 <= 大盲。",
+    RESTART_DECISION_REQUIRED: "当前需要所有在线玩家确认重开或离开。",
+    RESTART_NOT_REQUIRED: "当前状态无需确认重开。",
+    RESTART_ALREADY_CONFIRMED: "你已确认重开，等待其他玩家。",
     ACTION_SEQUENCE_INVALID: "行动序列不同步，请刷新房间后重试。",
     RECONNECT_TOKEN_INVALID: "会话已过期，请返回大厅重新加入。",
     DISPLAY_NAME_MISMATCH: "重连昵称不匹配，请使用原会话昵称。",
@@ -1524,12 +1617,19 @@ ${renderApiBaseScript()}
   const completeHandButton = document.querySelector('[data-testid="complete-hand-submit"]');
   const dissolveButton = document.querySelector('[data-testid="dissolve-room-submit"]');
   const leaveButton = document.querySelector('[data-testid="leave-room-submit"]');
+  const restartModal = document.querySelector('[data-testid="restart-decision-modal"]');
+  const restartModalTitle = document.querySelector('[data-testid="restart-modal-title"]');
+  const restartModalCopy = document.querySelector('[data-testid="restart-modal-copy"]');
+  const restartModalMeter = document.querySelector('[data-testid="restart-modal-meter"]');
+  const restartLeaveButton = document.querySelector('[data-testid="restart-modal-leave"]');
+  const restartConfirmButton = document.querySelector('[data-testid="restart-modal-confirm"]');
   const actionButtons = [foldButton, checkButton, callButton, betButton, raiseButton, allInButton];
 
   let stream = null;
   let roomClosed = false;
   let actionInFlight = false;
   let blindConfigInFlight = false;
+  let restartDecisionInFlight = false;
   let blindInputsDirty = false;
   let latestRoster = null;
   let latestHandView = null;
@@ -1569,6 +1669,9 @@ ${renderApiBaseScript()}
     INVALID_RAISE_AMOUNT: "加注金额不符合当前状态。",
     INSUFFICIENT_CHIPS: "筹码不足，无法执行该操作。",
     BLIND_VALUE_INVALID: "盲注必须为正整数，且小盲 <= 大盲。",
+    RESTART_DECISION_REQUIRED: "当前需要所有在线玩家确认重开或离开。",
+    RESTART_NOT_REQUIRED: "当前状态无需确认重开。",
+    RESTART_ALREADY_CONFIRMED: "你已确认重开，等待其他玩家。",
     ACTION_SEQUENCE_INVALID: "行动序列不同步，请刷新房间后重试。",
     RECONNECT_TOKEN_INVALID: "会话已过期，请返回大厅重新加入。",
     DISPLAY_NAME_MISMATCH: "重连昵称不匹配，请使用原会话昵称。",
@@ -1610,6 +1713,106 @@ ${renderApiBaseScript()}
       return error.code;
     }
     return null;
+  };
+
+  const readRestartPrompt = (rosterPayload) => {
+    if (!rosterPayload || typeof rosterPayload !== "object") {
+      return null;
+    }
+    const prompt = rosterPayload.restartPrompt;
+    if (!prompt || typeof prompt !== "object") {
+      return null;
+    }
+    const requiredPlayerIds = Array.isArray(prompt.requiredPlayerIds)
+      ? prompt.requiredPlayerIds.filter((entry) => typeof entry === "string" && entry.length > 0)
+      : [];
+    if (requiredPlayerIds.length <= 0) {
+      return null;
+    }
+    const readySet = new Set(
+      Array.isArray(prompt.readyPlayerIds)
+        ? prompt.readyPlayerIds.filter((entry) => typeof entry === "string" && entry.length > 0)
+        : []
+    );
+    const readyPlayerIds = requiredPlayerIds.filter((playerId) => readySet.has(playerId));
+    const message =
+      typeof prompt.message === "string" && prompt.message.trim().length > 0
+        ? prompt.message.trim()
+        : "当前牌桌无法继续，请全体在线玩家确认重开或离开。";
+
+    return {
+      message,
+      requiredPlayerIds,
+      readyPlayerIds
+    };
+  };
+
+  const syncRestartPromptModal = () => {
+    if (!(restartModal instanceof HTMLElement)) {
+      return;
+    }
+
+    const prompt = readRestartPrompt(latestRoster);
+    const players = latestRoster && Array.isArray(latestRoster.players) ? latestRoster.players : [];
+    const self = players.find(
+      (entry) =>
+        entry &&
+        typeof entry === "object" &&
+        typeof entry.playerId === "string" &&
+        entry.playerId === activePlayerId
+    );
+    const isSelfConnected = !!self && self.isConnected !== false;
+    const isRequiredPlayer =
+      !!prompt &&
+      Array.isArray(prompt.requiredPlayerIds) &&
+      prompt.requiredPlayerIds.includes(activePlayerId);
+    const showPrompt =
+      !roomClosed &&
+      !!prompt &&
+      latestRoster &&
+      latestRoster.roomStatus === "in-hand" &&
+      latestRoster.street === "complete" &&
+      isSelfConnected &&
+      isRequiredPlayer;
+
+    restartModal.hidden = !showPrompt;
+    if (!showPrompt || !prompt) {
+      return;
+    }
+
+    const totalRequired = prompt.requiredPlayerIds.length;
+    const readyCount = prompt.readyPlayerIds.length;
+    const pendingCount = Math.max(0, totalRequired - readyCount);
+    const alreadyConfirmed = prompt.readyPlayerIds.includes(activePlayerId);
+
+    if (restartModalTitle) {
+      restartModalTitle.textContent = "本桌已无法继续";
+    }
+    if (restartModalCopy) {
+      restartModalCopy.textContent = prompt.message;
+    }
+    if (restartModalMeter) {
+      restartModalMeter.textContent =
+        "重开确认进度：" +
+        String(readyCount) +
+        "/" +
+        String(totalRequired) +
+        "（待确认 " +
+        String(pendingCount) +
+        "）";
+    }
+
+    if (restartConfirmButton instanceof HTMLButtonElement) {
+      restartConfirmButton.textContent = alreadyConfirmed ? "已确认重开" : "同意重开";
+      restartConfirmButton.disabled =
+        restartDecisionInFlight ||
+        alreadyConfirmed ||
+        actionInFlight ||
+        blindConfigInFlight;
+    }
+    if (restartLeaveButton instanceof HTMLButtonElement) {
+      restartLeaveButton.disabled = restartDecisionInFlight || actionInFlight || blindConfigInFlight;
+    }
   };
 
   const renderHostDiagnostics = () => {
@@ -2740,6 +2943,9 @@ ${renderApiBaseScript()}
     const isHost = activeRole === "host";
     const isCompleteState = roomStatus === "in-hand" && street === "complete";
     const isShowdownState = roomStatus === "in-hand" && street === "showdown";
+    const restartPrompt = readRestartPrompt(latestRoster);
+    const restartDecisionRequired =
+      roomStatus === "in-hand" && street === "complete" && !!restartPrompt;
 
     if (leaveButton instanceof HTMLButtonElement) {
       leaveButton.disabled =
@@ -2747,14 +2953,20 @@ ${renderApiBaseScript()}
     }
 
     if (startButton instanceof HTMLButtonElement) {
-      startButton.textContent = isCompleteState ? "开始下一手" : "开始游戏";
+      startButton.textContent = restartDecisionRequired
+        ? "等待重开确认"
+        : isCompleteState
+          ? "开始下一手"
+          : "开始游戏";
       startButton.disabled =
         roomClosed ||
         !hasRoster ||
         actionInFlight ||
         blindConfigInFlight ||
+        restartDecisionInFlight ||
         !isHost ||
         !hasValidStartPlayerCount ||
+        restartDecisionRequired ||
         (roomStatus !== "waiting" && !isCompleteState);
     }
 
@@ -2779,6 +2991,8 @@ ${renderApiBaseScript()}
         !isShowdownState ||
         !showdownResolved;
     }
+
+    syncRestartPromptModal();
   };
 
   const formatBlindSummary = (smallBlind, bigBlind) => {
@@ -3132,6 +3346,12 @@ ${renderApiBaseScript()}
     if (blindApplyButton instanceof HTMLButtonElement) {
       blindApplyButton.disabled = disabled;
     }
+    if (restartLeaveButton instanceof HTMLButtonElement) {
+      restartLeaveButton.disabled = disabled;
+    }
+    if (restartConfirmButton instanceof HTMLButtonElement) {
+      restartConfirmButton.disabled = disabled;
+    }
   };
 
   const parseAmountInput = () => {
@@ -3211,7 +3431,9 @@ ${renderApiBaseScript()}
     if (latestRoster.street === "complete") {
       disableActionControls(true);
       if (actionHelp) {
-        actionHelp.textContent = "本局已完成，等待房主开始下一手。";
+        actionHelp.textContent = readRestartPrompt(latestRoster)
+          ? "本局已完成，等待全体玩家确认重开或离开。"
+          : "本局已完成，等待房主开始下一手。";
       }
       return;
     }
@@ -3528,6 +3750,10 @@ ${renderApiBaseScript()}
           setEventMessage("房主已开始游戏。");
         } else if (eventType === "action" && changedName) {
           setEventMessage(changedName + " 已行动。");
+        } else if (eventType === "restart" && changedName) {
+          setEventMessage(changedName + " 已确认重开。");
+        } else if (eventType === "restart") {
+          setEventMessage("重开确认状态已更新。");
         } else if (eventType === "showdown") {
           setEventMessage("摊牌结果已同步。");
         } else if (eventType === "phase" && championCelebration) {
@@ -3806,58 +4032,153 @@ ${renderApiBaseScript()}
     });
   }
 
-  if (leaveButton instanceof HTMLButtonElement) {
-    leaveButton.addEventListener("click", async () => {
-      if (roomClosed) {
-        return;
-      }
-      clearError();
+  const leaveCurrentRoom = async (fromRestartModal = false) => {
+    if (roomClosed) {
+      return;
+    }
+    clearError();
+    if (leaveButton instanceof HTMLButtonElement) {
       leaveButton.disabled = true;
       leaveButton.textContent = "正在离开...";
+    }
+    if (restartLeaveButton instanceof HTMLButtonElement) {
+      restartLeaveButton.disabled = true;
+      restartLeaveButton.textContent = "离开中...";
+    }
+    if (fromRestartModal) {
+      restartDecisionInFlight = true;
+      syncRestartPromptModal();
+    }
 
+    try {
+      const response = await fetch(apiBaseUrl + "/api/rooms/leave", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ roomCode, playerId: activePlayerId })
+      });
+
+      let payload = {};
       try {
-        const response = await fetch(apiBaseUrl + "/api/rooms/leave", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({ roomCode, playerId: activePlayerId })
-        });
-
-        let payload = {};
-        try {
-          payload = await response.json();
-        } catch {
-          payload = {};
-        }
-
-        if (!response.ok) {
-          const fallbackMessage = "无法离开房间。";
-          throw buildSafeServerError(payload, fallbackMessage);
-        }
-
-        applyRosterPayload(payload);
-        latestHandView = null;
-        setEventMessage("你已离开房间。");
-        clearWinnerCelebrationLayer();
-        roomClosed = true;
-
-        if (stream) {
-          stream.close();
-          stream = null;
-        }
-
-        setControlsDisabled(true);
-        leaveButton.textContent = "已离开";
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "离开房间时发生未知错误。";
-        showError(message, {
-          category: "game",
-          code: readErrorCode(error)
-        });
-        leaveButton.textContent = "离开房间";
-        syncLifecycleControls();
+        payload = await response.json();
+      } catch {
+        payload = {};
       }
+
+      if (!response.ok) {
+        const fallbackMessage = "无法离开房间。";
+        throw buildSafeServerError(payload, fallbackMessage);
+      }
+
+      applyRosterPayload(payload);
+      latestHandView = null;
+      setEventMessage("你已离开房间。");
+      clearWinnerCelebrationLayer();
+      roomClosed = true;
+
+      if (stream) {
+        stream.close();
+        stream = null;
+      }
+
+      setControlsDisabled(true);
+      if (leaveButton instanceof HTMLButtonElement) {
+        leaveButton.textContent = "已离开";
+      }
+      if (restartLeaveButton instanceof HTMLButtonElement) {
+        restartLeaveButton.textContent = "已离开";
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "离开房间时发生未知错误。";
+      showError(message, {
+        category: "game",
+        code: readErrorCode(error)
+      });
+      if (leaveButton instanceof HTMLButtonElement) {
+        leaveButton.textContent = "离开房间";
+      }
+      if (restartLeaveButton instanceof HTMLButtonElement) {
+        restartLeaveButton.textContent = "离开房间";
+      }
+      syncLifecycleControls();
+      syncRestartPromptModal();
+    } finally {
+      if (fromRestartModal) {
+        restartDecisionInFlight = false;
+      }
+    }
+  };
+
+  const submitRestartDecision = async () => {
+    if (roomClosed || !latestRoster) {
+      return;
+    }
+
+    const restartPrompt = readRestartPrompt(latestRoster);
+    if (!restartPrompt || !restartPrompt.requiredPlayerIds.includes(activePlayerId)) {
+      syncRestartPromptModal();
+      return;
+    }
+
+    clearError();
+    restartDecisionInFlight = true;
+    syncLifecycleControls();
+    syncRestartPromptModal();
+
+    try {
+      const response = await fetch(apiBaseUrl + "/api/rooms/restart", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ roomCode, actorPlayerId: activePlayerId })
+      });
+
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch {
+        payload = {};
+      }
+
+      if (!response.ok) {
+        const fallbackMessage = "无法确认重开。";
+        throw buildSafeServerError(payload, fallbackMessage);
+      }
+
+      applyRosterPayload(payload);
+      await refreshHandView();
+      const restartApplied = payload && payload.restartApplied === true;
+      setEventMessage(restartApplied ? "全员已确认重开，可开始下一手。" : "已确认重开，等待其他玩家。");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "确认重开时发生未知错误。";
+      showError(message, {
+        category: "game",
+        code: readErrorCode(error)
+      });
+    } finally {
+      restartDecisionInFlight = false;
+      syncLifecycleControls();
+      syncRestartPromptModal();
+    }
+  };
+
+  if (leaveButton instanceof HTMLButtonElement) {
+    leaveButton.addEventListener("click", async () => {
+      await leaveCurrentRoom(false);
+    });
+  }
+
+  if (restartLeaveButton instanceof HTMLButtonElement) {
+    restartLeaveButton.addEventListener("click", async () => {
+      await leaveCurrentRoom(true);
+    });
+  }
+
+  if (restartConfirmButton instanceof HTMLButtonElement) {
+    restartConfirmButton.addEventListener("click", async () => {
+      await submitRestartDecision();
     });
   }
 
@@ -4207,6 +4528,21 @@ ${renderApiBaseScript()}
           <button class="action-btn action-btn--primary" type="button" data-testid="action-all-in">全下</button>
         </div>
       </section>
+
+      <div class="restart-modal" data-testid="restart-decision-modal" hidden>
+        <section class="restart-modal__card" role="dialog" aria-modal="true" aria-labelledby="restart-modal-title">
+          <span class="restart-modal__badge">牌桌提示</span>
+          <h3 class="restart-modal__title" id="restart-modal-title" data-testid="restart-modal-title">本桌已无法继续</h3>
+          <p class="restart-modal__copy" data-testid="restart-modal-copy">
+            当前牌桌无法继续，请全体在线玩家确认重开或离开。
+          </p>
+          <p class="restart-modal__meter" data-testid="restart-modal-meter">重开确认进度：0/0</p>
+          <div class="restart-modal__actions">
+            <button class="restart-modal__btn" type="button" data-testid="restart-modal-leave">离开房间</button>
+            <button class="restart-modal__btn restart-modal__btn--primary" type="button" data-testid="restart-modal-confirm">同意重开</button>
+          </div>
+        </section>
+      </div>
 
       <button class="ghost" type="button" data-testid="start-game-submit">开始游戏</button>
       <button class="ghost" type="button" data-testid="resolve-showdown-submit">结算摊牌</button>
